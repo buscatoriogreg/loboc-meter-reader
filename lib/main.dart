@@ -10,10 +10,11 @@ import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'otp_boxes.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.4.0';
-const int appBuildNumber = 5;
+const String appVersion = '2.5.0';
+const int appBuildNumber = 6;
 
 // Facebook-style colors
 const Color fbBlue = Color(0xFF1877F2);
@@ -177,6 +178,113 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscure = true;
   String? _error;
 
+  // SMS OTP step (set once the password is accepted and the server asks for a code)
+  final _codeCtrl = TextEditingController();
+  String? _otpChallenge;
+  String _otpMobile = '';
+  String? _info;
+  int _resendIn = 0;
+  Timer? _resendTimer;
+
+  @override
+  void dispose() {
+    _resendTimer?.cancel();
+    _usernameCtrl.dispose();
+    _passwordCtrl.dispose();
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _startResendCountdown(int seconds) {
+    _resendTimer?.cancel();
+    setState(() => _resendIn = seconds);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) { t.cancel(); return; }
+      setState(() => _resendIn = _resendIn > 0 ? _resendIn - 1 : 0);
+      if (_resendIn == 0) t.cancel();
+    });
+  }
+
+  void _showOtpStep(Map data) {
+    _codeCtrl.clear();
+    setState(() {
+      _otpChallenge = data['challenge'];
+      _otpMobile = data['mobile'] ?? '';
+      _info = data['sender_online'] == false ? 'The SMS may be delayed a few minutes. Please wait for it.' : null;
+    });
+    _startResendCountdown((data['resend_after'] ?? 60) as int);
+  }
+
+  void _backToLogin([String? message]) {
+    _resendTimer?.cancel();
+    _codeCtrl.clear();
+    _passwordCtrl.clear();
+    setState(() { _otpChallenge = null; _info = null; _resendIn = 0; _error = message; });
+  }
+
+  Future<void> _finishLogin(Map data) async {
+    final role = data['user']?['role'] ?? '';
+    if (role == 'Cashier') {
+      _backToLogin('Cashier accounts cannot access the Meter Reader app');
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('auth_token', data['token']);
+    await prefs.setString('auth_user', json.encode(data['user']));
+    widget.onLoginSuccess();
+  }
+
+  Future<http.Response> _postJson(String path, Map body) => http.post(
+        Uri.parse('$apiBase$path'),
+        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        body: json.encode(body),
+      ).timeout(const Duration(seconds: 15));
+
+  void _handleErrorResponse(http.Response resp, Map data, String fallback) {
+    if (data['reason'] == 'session_expired') { _backToLogin(data['message']); return; }
+    if (data['retry_after'] is int) _startResendCountdown(data['retry_after']);
+    setState(() => _error = data['message'] ?? fallback);
+  }
+
+  Future<void> _verify() async {
+    final code = _codeCtrl.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      setState(() => _error = 'Enter the 6-digit code from the SMS');
+      return;
+    }
+    setState(() { _loading = true; _error = null; });
+    try {
+      final resp = await _postJson('/auth/otp/verify', {'challenge': _otpChallenge, 'code': code});
+      final data = json.decode(resp.body);
+      if (resp.statusCode == 200 && data['status'] == 'ok') {
+        await _finishLogin(data);
+      } else {
+        _codeCtrl.clear();
+        _handleErrorResponse(resp, data, 'Verification failed');
+      }
+    } catch (e) {
+      setState(() => _error = 'Cannot connect to server');
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _resend() async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      final resp = await _postJson('/auth/otp/resend', {'challenge': _otpChallenge});
+      final data = json.decode(resp.body);
+      if (resp.statusCode == 200 && data['status'] == 'otp_required') {
+        _showOtpStep(data);
+        setState(() => _info = data['sender_online'] == false ? 'New code requested. The SMS may be delayed.' : 'A new code was sent.');
+      } else {
+        _handleErrorResponse(resp, data, 'Could not resend the code');
+      }
+    } catch (e) {
+      setState(() => _error = 'Cannot connect to server');
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
   Future<void> _login() async {
     final username = _usernameCtrl.text.trim();
     final password = _passwordCtrl.text;
@@ -186,24 +294,13 @@ class _LoginScreenState extends State<LoginScreen> {
     }
     setState(() { _loading = true; _error = null; });
     try {
-      final resp = await http.post(
-        Uri.parse('$apiBase/auth/login'),
-        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
-        body: json.encode({'username': username, 'password': password}),
-      ).timeout(const Duration(seconds: 10));
+      final resp = await _postJson('/auth/login', {'username': username, 'password': password});
 
       final data = json.decode(resp.body);
       if (resp.statusCode == 200 && data['status'] == 'ok') {
-        final role = data['user']?['role'] ?? '';
-        if (role == 'Cashier') {
-          setState(() => _error = 'Cashier accounts cannot access the Meter Reader app');
-          if (mounted) setState(() => _loading = false);
-          return;
-        }
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('auth_token', data['token']);
-        await prefs.setString('auth_user', json.encode(data['user']));
-        widget.onLoginSuccess();
+        await _finishLogin(data);
+      } else if (resp.statusCode == 200 && data['status'] == 'otp_required') {
+        _showOtpStep(data);
       } else {
         setState(() => _error = data['message'] ?? 'Login failed');
       }
@@ -239,9 +336,29 @@ class _LoginScreenState extends State<LoginScreen> {
                   style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: fbDarkText),
                 ),
                 const SizedBox(height: 8),
-                const Text('Sign in to your account', style: TextStyle(color: fbSecondaryText, fontSize: 16)),
+                Text(
+                  _otpChallenge == null
+                      ? 'Sign in to your account'
+                      : 'Enter the 6-digit code we sent by SMS to $_otpMobile',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: fbSecondaryText, fontSize: 16),
+                ),
                 const SizedBox(height: 36),
 
+                if (_otpChallenge != null) ...[
+                  const Text('6-digit code',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: fbDarkText)),
+                  const SizedBox(height: 12),
+                  OtpBoxes(
+                    controller: _codeCtrl,
+                    autofocus: true,
+                    enabled: !_loading,
+                    error: _error != null,
+                    accent: fbBlue,
+                    onCompleted: (_) { if (!_loading) _verify(); },
+                  ),
+                ],
+                if (_otpChallenge == null) ...[
                 // Username field - Facebook style
                 Container(
                   decoration: BoxDecoration(
@@ -287,6 +404,24 @@ class _LoginScreenState extends State<LoginScreen> {
                     style: const TextStyle(fontSize: 16),
                   ),
                 ),
+                ],
+
+                if (_info != null) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: fbLightBlue,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(children: [
+                      const Icon(Icons.info_outline, color: fbBlue, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(_info!, style: const TextStyle(color: fbDarkText, fontSize: 14))),
+                    ]),
+                  ),
+                ],
 
                 if (_error != null) ...[
                   const SizedBox(height: 16),
@@ -312,7 +447,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 SizedBox(
                   width: double.infinity, height: 50,
                   child: FilledButton(
-                    onPressed: _loading ? null : _login,
+                    onPressed: _loading ? null : (_otpChallenge == null ? _login : _verify),
                     style: FilledButton.styleFrom(
                       backgroundColor: fbBlue,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -320,9 +455,26 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     child: _loading
                         ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
-                        : const Text('Log In', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                        : Text(_otpChallenge == null ? 'Log In' : 'Verify',
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                   ),
                 ),
+                if (_otpChallenge != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      TextButton(
+                        onPressed: _loading ? null : () => _backToLogin(),
+                        child: const Text('Back', style: TextStyle(color: fbSecondaryText)),
+                      ),
+                      TextButton(
+                        onPressed: (_loading || _resendIn > 0) ? null : _resend,
+                        child: Text(_resendIn > 0 ? 'Resend code in ${_resendIn}s' : 'Resend code'),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 40),
                 // Footer
                 const Divider(color: fbDivider),
@@ -335,9 +487,6 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
-
-  @override
-  void dispose() { _usernameCtrl.dispose(); _passwordCtrl.dispose(); super.dispose(); }
 }
 
 // ─── HOME SCREEN ───────────────────────────────────────────
