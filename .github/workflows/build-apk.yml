@@ -19,6 +19,9 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned: Flutter 3.50+ requires Gradle 9.3.1; this project is on Gradle 8.14 / AGP 8.11.
+          # Upgrade together with android/gradle/wrapper and android/settings.gradle.kts.
+          flutter-version: 3.41.4
 
       - name: Decode keystore
         run: |
