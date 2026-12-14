@@ -13,8 +13,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'otp_boxes.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.5.0';
-const int appBuildNumber = 6;
+const String appVersion = '2.5.1';
+const int appBuildNumber = 7;
 
 // Facebook-style colors
 const Color fbBlue = Color(0xFF1877F2);
@@ -289,7 +289,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final username = _usernameCtrl.text.trim();
     final password = _passwordCtrl.text;
     if (username.isEmpty || password.isEmpty) {
-      setState(() => _error = 'Please enter username and password');
+      setState(() => _error = 'Please enter your username or email and your password');
       return;
     }
     setState(() { _loading = true; _error = null; });
@@ -359,7 +359,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ],
                 if (_otpChallenge == null) ...[
-                // Username field - Facebook style
+                // Username or email field - Facebook style (the server accepts either)
                 Container(
                   decoration: BoxDecoration(
                     border: Border.all(color: fbDivider, width: 1.5),
@@ -368,12 +368,15 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: TextField(
                     controller: _usernameCtrl,
                     decoration: const InputDecoration(
-                      hintText: 'Username',
+                      hintText: 'Username or email',
                       hintStyle: TextStyle(color: fbSecondaryText),
                       prefixIcon: Icon(Icons.person_outline, color: fbSecondaryText),
                       border: InputBorder.none,
                       contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
                     ),
+                    keyboardType: TextInputType.emailAddress, // has "@" and works for usernames too
+                    autocorrect: false,
+                    enableSuggestions: false,
                     textInputAction: TextInputAction.next,
                     style: const TextStyle(fontSize: 16),
                   ),
