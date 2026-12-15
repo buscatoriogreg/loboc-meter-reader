@@ -13,8 +13,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'otp_boxes.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.5.1';
-const int appBuildNumber = 7;
+const String appVersion = '2.5.2';
+const int appBuildNumber = 8;
 
 // Facebook-style colors
 const Color fbBlue = Color(0xFF1877F2);
@@ -24,6 +24,20 @@ const Color fbSecondaryText = Color(0xFF65676B);
 const Color fbDivider = Color(0xFFCED0D4);
 const Color fbGreen = Color(0xFF42B72A);
 const Color fbLightBlue = Color(0xFFE7F3FF);
+
+/// Municipality of Loboc seal (assets/loboc-seal.png, built by branding/make_icons.py).
+class LobocSeal extends StatelessWidget {
+  final double size;
+  const LobocSeal({super.key, required this.size});
+
+  @override
+  Widget build(BuildContext context) => Image.asset(
+        'assets/loboc-seal.png',
+        width: size, height: size,
+        filterQuality: FilterQuality.medium,
+        semanticLabel: 'Municipality of Loboc seal',
+      );
+}
 
 void main() => runApp(const MeterReaderApp());
 
@@ -321,17 +335,8 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Facebook-style top logo area
-                Container(
-                  width: 80, height: 80,
-                  decoration: BoxDecoration(
-                    color: fbBlue,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [BoxShadow(color: fbBlue.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 8))],
-                  ),
-                  child: const Icon(Icons.water_drop, color: Colors.white, size: 44),
-                ),
-                const SizedBox(height: 24),
+                const LobocSeal(size: 104),
+                const SizedBox(height: 20),
                 const Text('Loboc Meter Reader',
                   style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: fbDarkText),
                 ),
@@ -1062,11 +1067,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Row(children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(color: fbBlue, borderRadius: BorderRadius.circular(8)),
-            child: const Icon(Icons.water_drop, color: Colors.white, size: 20),
-          ),
+          const LobocSeal(size: 34),
           const SizedBox(width: 10),
           const Text('Meter Reader', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: fbDarkText)),
         ]),
