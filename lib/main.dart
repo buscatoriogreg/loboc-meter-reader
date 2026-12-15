@@ -4,17 +4,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:convert';
 import 'dart:async';
-import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'otp_boxes.dart';
+import 'app_updater.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.5.2';
-const int appBuildNumber = 8;
+const String appVersion = '2.5.3';
+const int appBuildNumber = 9;
+
+/// Sent on every API call so the server can turn away builds below
+/// METER_READER_MIN_BUILD (426, reason update_required).
+const Map<String, String> appHeaders = {'X-App-Build': '$appBuildNumber'};
 
 // Facebook-style colors
 const Color fbBlue = Color(0xFF1877F2);
@@ -47,6 +49,8 @@ class MeterReaderApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: AppUpdater.navigatorKey,
+      scaffoldMessengerKey: AppUpdater.messengerKey,
       title: 'Loboc Meter Reader',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -122,14 +126,31 @@ class AuthGate extends StatefulWidget {
   State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState extends State<AuthGate> {
+class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   bool _checking = true;
   bool _loggedIn = false;
+  Timer? _updateTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _checkSession();
+    // At startup an optional update is offered too; later checks only insist on required ones.
+    Future.delayed(const Duration(seconds: 5), () => AppUpdater.check(offerOptional: true));
+    _updateTimer = Timer.periodic(const Duration(minutes: 30), (_) => AppUpdater.check());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) AppUpdater.check();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _updateTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _checkSession() async {
@@ -170,6 +191,7 @@ Map<String, String> _authHeaders(String token) => {
   'Content-Type': 'application/json',
   'Accept': 'application/json',
   'Authorization': 'Bearer $token',
+  ...appHeaders,
 };
 
 Future<String?> _getToken() async {
@@ -250,11 +272,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<http.Response> _postJson(String path, Map body) => http.post(
         Uri.parse('$apiBase$path'),
-        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        headers: {'Content-Type': 'application/json', 'Accept': 'application/json', ...appHeaders},
         body: json.encode(body),
       ).timeout(const Duration(seconds: 15));
 
   void _handleErrorResponse(http.Response resp, Map data, String fallback) {
+    if (resp.statusCode == 426) AppUpdater.check();
     if (data['reason'] == 'session_expired') { _backToLogin(data['message']); return; }
     if (data['retry_after'] is int) _startResendCountdown(data['retry_after']);
     setState(() => _error = data['message'] ?? fallback);
@@ -316,6 +339,7 @@ class _LoginScreenState extends State<LoginScreen> {
       } else if (resp.statusCode == 200 && data['status'] == 'otp_required') {
         _showOtpStep(data);
       } else {
+        if (resp.statusCode == 426) AppUpdater.check();
         setState(() => _error = data['message'] ?? 'Login failed');
       }
     } catch (e) {
@@ -543,7 +567,6 @@ class _HomeScreenState extends State<HomeScreen> {
     _syncTimer = Timer.periodic(const Duration(minutes: 2), (_) => _syncPending());
     _autoDownloadTimer = Timer.periodic(const Duration(minutes: 10), (_) => _autoDownloadIfOnline());
     Future.delayed(const Duration(seconds: 3), () => _autoDownloadIfOnline());
-    Future.delayed(const Duration(seconds: 5), () => _checkForUpdate());
   }
 
   @override
@@ -566,7 +589,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await _getToken();
-    if (token == null) return {'Content-Type': 'application/json', 'Accept': 'application/json'};
+    if (token == null) return {'Content-Type': 'application/json', 'Accept': 'application/json', ...appHeaders};
     return _authHeaders(token);
   }
 
@@ -574,6 +597,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final headers = await _getHeaders();
     final resp = await http.get(Uri.parse('$apiBase$path'), headers: headers).timeout(const Duration(seconds: 15));
     if (resp.statusCode == 401) _handleUnauth();
+    if (resp.statusCode == 426) AppUpdater.check();
     return resp;
   }
 
@@ -581,6 +605,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final headers = await _getHeaders();
     final resp = await http.post(Uri.parse('$apiBase$path'), headers: headers, body: json.encode(data)).timeout(const Duration(seconds: 15));
     if (resp.statusCode == 401) _handleUnauth();
+    if (resp.statusCode == 426) AppUpdater.check();
     return resp;
   }
 
@@ -627,101 +652,6 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {
       _autoDownloading = false;
     }
-  }
-
-  Future<void> _checkForUpdate({bool manual = false}) async {
-    try {
-      final resp = await http.get(
-        Uri.parse('$apiBase/app/version'),
-        headers: {'Accept': 'application/json'},
-      ).timeout(const Duration(seconds: 10));
-      if (resp.statusCode == 200) {
-        final data = json.decode(resp.body);
-        final serverBuild = data['build_number'] ?? 0;
-        if (serverBuild > appBuildNumber && mounted) {
-          _showUpdateDialog(data['version'] ?? '', data['download_url'] ?? '', data['release_notes'] ?? '');
-        } else if (manual && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('You are on the latest version')));
-        }
-      }
-    } catch (e) {
-      if (manual && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not check for updates: $e')));
-      }
-    }
-  }
-
-  void _showUpdateDialog(String version, String downloadUrl, String notes) {
-    showDialog(context: context, barrierDismissible: false, builder: (ctx) {
-      double progress = 0;
-      bool downloading = false;
-      return StatefulBuilder(builder: (ctx, setDialogState) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(10)),
-              child: const Icon(Icons.system_update, color: fbBlue, size: 24),
-            ),
-            const SizedBox(width: 12),
-            const Text('Update Available', style: TextStyle(fontWeight: FontWeight.bold)),
-          ]),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Version $version is available.', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-            const SizedBox(height: 8),
-            if (notes.isNotEmpty) Text(notes, style: const TextStyle(color: fbSecondaryText, fontSize: 14)),
-            if (downloading) ...[
-              const SizedBox(height: 16),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(value: progress > 0 ? progress : null, color: fbBlue, backgroundColor: fbBg),
-              ),
-              const SizedBox(height: 8),
-              Text(progress > 0 ? '${(progress * 100).toStringAsFixed(0)}% downloaded' : 'Starting download...',
-                style: const TextStyle(color: fbSecondaryText, fontSize: 13)),
-            ],
-          ]),
-          actions: downloading ? [] : [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Later', style: TextStyle(color: fbSecondaryText))),
-            FilledButton.icon(
-              onPressed: () async {
-                setDialogState(() => downloading = true);
-                try {
-                  final dir = await getExternalStorageDirectory() ?? await getTemporaryDirectory();
-                  final filePath = '${dir.path}/loboc-meter-reader.apk';
-                  final file = File(filePath);
-
-                  final request = http.Request('GET', Uri.parse(downloadUrl));
-                  final streamedResp = await http.Client().send(request);
-                  final totalBytes = streamedResp.contentLength ?? 0;
-                  int receivedBytes = 0;
-
-                  final sink = file.openWrite();
-                  await for (final chunk in streamedResp.stream) {
-                    sink.add(chunk);
-                    receivedBytes += chunk.length;
-                    if (totalBytes > 0) {
-                      setDialogState(() => progress = receivedBytes / totalBytes);
-                    }
-                  }
-                  await sink.close();
-
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  await OpenFilex.open(filePath, type: 'application/vnd.android.package-archive');
-                } catch (e) {
-                  setDialogState(() => downloading = false);
-                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Download failed: $e')));
-                }
-              },
-              icon: const Icon(Icons.download),
-              label: const Text('Update Now'),
-            ),
-          ],
-        );
-      });
-    });
   }
 
   Future<void> _loadBarangays() async {
@@ -811,6 +741,8 @@ class _HomeScreenState extends State<HomeScreen> {
         } else {
           setState(() => _syncStatus = 'Sync error');
         }
+      } else if (resp.statusCode == 426) {
+        setState(() => _syncStatus = 'Update the app to sync');
       }
     } catch (e) {
       setState(() => _syncStatus = 'Offline - will retry');
@@ -1558,7 +1490,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _buildSettingsTile(Icons.dns_outlined, 'Server', apiBase),
         Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: SizedBox(width: double.infinity, child: OutlinedButton.icon(
-            onPressed: () => _checkForUpdate(manual: true),
+            onPressed: () => AppUpdater.check(manual: true),
             icon: const Icon(Icons.system_update, size: 18),
             label: const Text('Check for Updates'),
           ))),
