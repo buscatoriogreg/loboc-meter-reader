@@ -11,8 +11,8 @@ import 'otp_boxes.dart';
 import 'app_updater.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.5.3';
-const int appBuildNumber = 9;
+const String appVersion = '2.5.4';
+const int appBuildNumber = 10;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -895,12 +895,15 @@ class _HomeScreenState extends State<HomeScreen> {
       final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
 
       List<int> bytes = [];
+      // ESC @ reset, then ESC E 1 (emphasized) for darker text on weak paper.
+      // ESC ! 8 / 24 keep emphasis on (8 = emphasized, 16 = double height).
       bytes += [27, 64];
+      bytes += [27, 69, 1];
       bytes += [27, 97, 1];
-      bytes += [27, 33, 16];
+      bytes += [27, 33, 24];
       bytes += 'LOBOC MUNICIPAL\n'.codeUnits;
       bytes += 'WATERWORKS\n'.codeUnits;
-      bytes += [27, 33, 0];
+      bytes += [27, 33, 8];
       bytes += 'Meter Reading Receipt\n'.codeUnits;
       bytes += [27, 97, 0];
       bytes += '--------------------------------\n'.codeUnits;
@@ -924,9 +927,9 @@ class _HomeScreenState extends State<HomeScreen> {
         final billAmount = _calculateBill(usage, consumerType);
         bytes += '${_leftRight('Type:', consumerType)}\n'.codeUnits;
         bytes += '--------------------------------\n'.codeUnits;
-        bytes += [27, 33, 16];
+        bytes += [27, 33, 24];
         bytes += '${_leftRight('AMOUNT DUE:', 'P ${billAmount.toStringAsFixed(2)}')}\n'.codeUnits;
-        bytes += [27, 33, 0];
+        bytes += [27, 33, 8];
       }
       bytes += '--------------------------------\n'.codeUnits;
       bytes += [27, 97, 1];
