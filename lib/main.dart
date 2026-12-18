@@ -10,10 +10,12 @@ import 'package:permission_handler/permission_handler.dart';
 import 'otp_boxes.dart';
 import 'app_updater.dart';
 import 'background_sync.dart';
+import 'billing.dart';
+import 'reading_screen.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.5.5';
-const int appBuildNumber = 11;
+const String appVersion = '2.6.0';
+const int appBuildNumber = 12;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -807,7 +809,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           }
         }
         try {
-          final rResp = await _authGet('/rates');
+          final rResp = await _authGet('/reader/rates');
           if (rResp.statusCode == 200) {
             _cachedRates = json.decode(rResp.body);
           }
@@ -896,22 +898,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return left + (gap > 0 ? ' ' * gap : ' ') + right;
   }
 
-  double _calculateBill(int consumption, String consumerType) {
-    // No water used, no water charge (as on the office's sheets); 1 cu.m. or more pays the minimum.
-    if (consumption <= 0) return 0;
-    final rates = _cachedRates
-        .where((r) => r['consumer_type'] == consumerType)
-        .toList()
-      ..sort((a, b) => (a['min_cu_m'] as num).compareTo(b['min_cu_m'] as num));
-    if (rates.isEmpty) return 0;
-
-    final minimum = double.tryParse('${rates[0]['rate']}') ?? 0;
-    final tier2Rate = rates.length > 1 ? (double.tryParse('${rates[1]['rate']}') ?? 0) : 0;
-    final tier3Rate = rates.length > 2 ? (double.tryParse('${rates[2]['rate']}') ?? 0) : 0;
-
-    if (consumption <= 10) return minimum;
-    if (consumption <= 15) return minimum + (consumption - 10) * tier2Rate;
-    return minimum + 5 * tier2Rate + (consumption - 15) * tier3Rate;
+  /// Water charge for the printed receipt; same rule as the reading screen (lib/billing.dart).
+  double? _calculateBill(int consumption, String consumerType) {
+    final tiers = RateTiers.of(_cachedRates, consumerType);
+    return tiers == null ? null : waterCharge(consumption, tiers);
   }
 
   Future<void> _printReceipt(Map<String, dynamic> consumer, dynamic reading) async {
@@ -961,15 +951,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final prev = int.tryParse('${consumer['last_reading']}') ?? 0;
         final curr = int.tryParse('$reading') ?? 0;
         final usage = curr - prev;
+        final consumerType = '${consumer['consumer_type'] ?? 'Residential'}';
+        final water = _calculateBill(usage, consumerType);
+        final pastDue = consumer['balance'] == null ? null : double.tryParse('${consumer['balance']}');
         bytes += '--------------------------------\n'.codeUnits;
         bytes += '${_leftRight('Usage (cu.m.):', '$usage')}\n'.codeUnits;
-        final consumerType = consumer['consumer_type'] ?? 'Residential';
-        final billAmount = _calculateBill(usage, consumerType);
         bytes += '${_leftRight('Type:', consumerType)}\n'.codeUnits;
-        bytes += '--------------------------------\n'.codeUnits;
-        bytes += [27, 33, 24];
-        bytes += '${_leftRight('AMOUNT DUE:', 'P ${billAmount.toStringAsFixed(2)}')}\n'.codeUnits;
-        bytes += [27, 33, 8];
+        if (water != null) {
+          bytes += '${_leftRight('Water Charge:', 'P ${money(water)}')}\n'.codeUnits;
+          if (pastDue != null) bytes += '${_leftRight('Past Due:', 'P ${money(pastDue)}')}\n'.codeUnits;
+          bytes += '--------------------------------\n'.codeUnits;
+          bytes += [27, 33, 24];
+          bytes += '${_leftRight('AMOUNT DUE:', 'P ${money(water + (pastDue ?? 0))}')}\n'.codeUnits;
+          bytes += [27, 33, 8];
+        }
       }
       bytes += '--------------------------------\n'.codeUnits;
       bytes += [27, 97, 1];
@@ -1234,6 +1229,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             final c = filtered[index];
             final key = '${c['id']}_$_readingDate';
             final hasReading = _pendingReadings.containsKey(key);
+            final owed = double.tryParse('${c['balance'] ?? ''}');
             return Container(
               margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               decoration: BoxDecoration(
@@ -1241,7 +1237,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(12),
                 border: hasReading ? Border.all(color: fbBlue.withValues(alpha: 0.3), width: 1.5) : null,
               ),
-              child: Padding(padding: const EdgeInsets.all(12),
+              // Tap anywhere but the reading box / Print: full screen with the bill.
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _openReadingScreen(filtered, index),
+                child: Padding(padding: const EdgeInsets.all(12),
                 child: Row(children: [
                   // Status indicator
                   Container(
@@ -1266,6 +1266,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         child: Text('Last: ${c['last_reading']}  |  ${c['last_reading_date']}',
                           style: const TextStyle(color: fbSecondaryText, fontSize: 12)),
                       ),
+                    Padding(padding: const EdgeInsets.only(top: 4),
+                      child: Row(children: [
+                        if (owed != null && owed > 0) ...[
+                          Text('Owes P ${money(owed)}', style: const TextStyle(color: Color(0xFFD93025), fontSize: 12, fontWeight: FontWeight.w600)),
+                          const SizedBox(width: 10),
+                        ],
+                        const Text('Bill', style: TextStyle(color: fbBlue, fontSize: 12, fontWeight: FontWeight.w600)),
+                        const Icon(Icons.chevron_right, size: 16, color: fbBlue),
+                      ])),
                   ])),
                   const SizedBox(width: 8),
                   Column(children: [
@@ -1303,12 +1312,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ),
                           ))),
                   ]),
-                ])),
+                ]))),
             );
           },
         ),
       ),
     ]);
+  }
+
+  /// Full-screen reading for one consumer, with Next/Previous through the list as shown.
+  Future<void> _openReadingScreen(List<dynamic> shown, int index) async {
+    FocusScope.of(context).unfocus();
+    final consumers = shown.map((c) => Map<String, dynamic>.from(c as Map)).toList();
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReadingScreen(
+      consumers: consumers,
+      initialIndex: index,
+      readingDate: _readingDate,
+      barangayName: '${_selectedBarangay?['name'] ?? ''}',
+      rates: _cachedRates,
+      savedReading: (id) => _pendingReadings['${id}_$_readingDate'],
+      onSave: (c, reading) async {
+        final text = reading?.toString() ?? '';
+        _readingControllers[c['id']]?.text = text;
+        _saveReading(c['id'] as int, text, c['last_reading']);
+      },
+      onPrint: (c, reading) => _printReceipt(c, reading),
+    )));
+    if (mounted) setState(() {});
   }
 
   Widget _buildPendingList() {
