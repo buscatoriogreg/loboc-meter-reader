@@ -9,10 +9,11 @@ import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'otp_boxes.dart';
 import 'app_updater.dart';
+import 'background_sync.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.5.4';
-const int appBuildNumber = 10;
+const String appVersion = '2.5.5';
+const int appBuildNumber = 11;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -41,7 +42,11 @@ class LobocSeal extends StatelessWidget {
       );
 }
 
-void main() => runApp(const MeterReaderApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await PendingSync.init(); // background upload of saved readings (Android WorkManager)
+  runApp(const MeterReaderApp());
+}
 
 class MeterReaderApp extends StatelessWidget {
   const MeterReaderApp({super.key});
@@ -529,8 +534,10 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _currentTab = 0;
+  /// Whether Android lets the app run without battery restrictions (null = not known yet).
+  bool? _bgUnrestricted;
   List<dynamic> _barangays = [];
   List<dynamic> _consumers = [];
   Map<String, dynamic>? _selectedBarangay;
@@ -561,16 +568,47 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     final now = DateTime.now();
     _readingDate = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    WidgetsBinding.instance.addObserver(this);
     _loadUserInfo();
     _loadOfflineData();
     _loadBarangays();
+    _checkBackgroundAllowed();
+    // Signed in: Android checks every 15 min for readings still waiting, even with the app closed.
+    PendingSync.schedulePeriodic();
     _syncTimer = Timer.periodic(const Duration(minutes: 2), (_) => _syncPending());
     _autoDownloadTimer = Timer.periodic(const Duration(minutes: 10), (_) => _autoDownloadIfOnline());
     Future.delayed(const Duration(seconds: 3), () => _autoDownloadIfOnline());
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    // A background job may have uploaded readings while the app was away.
+    PendingSync.load().then((all) {
+      if (!mounted) return;
+      setState(() => _pendingReadings = all);
+      if (all.isNotEmpty) _syncPending();
+    });
+    _checkBackgroundAllowed();
+  }
+
+  Future<void> _checkBackgroundAllowed() async {
+    try {
+      final granted = await Permission.ignoreBatteryOptimizations.isGranted;
+      if (mounted) setState(() => _bgUnrestricted = granted);
+    } catch (_) {}
+  }
+
+  Future<void> _allowBackground() async {
+    try {
+      await Permission.ignoreBatteryOptimizations.request();
+    } catch (_) {}
+    await _checkBackgroundAllowed();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
     _autoDownloadTimer?.cancel();
     for (var c in _readingControllers.values) c.dispose();
@@ -610,6 +648,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _handleUnauth() async {
+    PendingSync.cancel();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('auth_token');
     await prefs.remove('auth_user');
@@ -618,11 +657,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _loadOfflineData() async {
     final prefs = await SharedPreferences.getInstance();
-    final pendingStr = prefs.getString('pending_readings');
     final barangaysStr = prefs.getString('cached_barangays');
     final consumersStr = prefs.getString('cached_consumers');
     final ratesStr = prefs.getString('cached_rates');
-    if (pendingStr != null) _pendingReadings = json.decode(pendingStr);
+    _pendingReadings = await PendingSync.load();
+    if (_pendingReadings.isNotEmpty) PendingSync.syncSoon();
     if (barangaysStr != null) _cachedBarangays = json.decode(barangaysStr);
     if (consumersStr != null) {
       _cachedConsumers = (json.decode(consumersStr) as Map<String, dynamic>)
@@ -634,7 +673,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _saveOfflineData() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('pending_readings', json.encode(_pendingReadings));
+    // Saved readings are written by PendingSync (one at a time, re-read first), never from here:
+    // a background upload may have changed them since this screen loaded them.
     await prefs.setString('cached_barangays', json.encode(_cachedBarangays));
     await prefs.setString('cached_consumers', json.encode(_cachedConsumers));
     await prefs.setString('cached_rates', json.encode(_cachedRates));
@@ -701,52 +741,50 @@ class _HomeScreenState extends State<HomeScreen> {
         if (newVal < prev) {
           _readingErrors[consumerId] = 'Must be >= $prev';
           _pendingReadings.remove(key);
-          _saveOfflineData();
+          _persistReading(key, null);
           setState(() {});
           return;
         }
       }
       _readingErrors.remove(consumerId);
       _pendingReadings[key] = newVal ?? value.trim();
+      _persistReading(key, _pendingReadings[key]);
     } else {
       _readingErrors.remove(consumerId);
       _pendingReadings.remove(key);
+      _persistReading(key, null);
     }
-    _saveOfflineData();
     setState(() {});
+  }
+
+  /// Store one reading (null = remove) and have Android upload it once online, even if the app
+  /// is closed by then.
+  void _persistReading(String key, dynamic value) {
+    PendingSync.put(key, value).then((all) {
+      if (!mounted) return;
+      setState(() => _pendingReadings = all);
+      if (all.isNotEmpty) PendingSync.syncSoon();
+    });
   }
 
   Future<void> _syncPending() async {
     if (_pendingReadings.isEmpty) return;
     setState(() => _syncStatus = 'Syncing...');
-    final readings = <Map<String, dynamic>>[];
-    for (var entry in _pendingReadings.entries) {
-      final parts = entry.key.split('_');
-      if (parts.length >= 2) {
-        readings.add({
-          'consumer_id': int.parse(parts[0]),
-          'reading_date': parts.sublist(1).join('_'),
-          'meter_reading': entry.value,
-        });
-      }
-    }
-    try {
-      final resp = await _authPost('/reader/sync', {'readings': readings});
-      if (resp.statusCode == 200) {
-        final result = json.decode(resp.body);
-        if (result['status'] == 'ok') {
-          _pendingReadings.clear();
-          await _saveOfflineData();
-          setState(() => _syncStatus = 'Synced ${result['saved']} readings');
-        } else {
-          setState(() => _syncStatus = 'Sync error');
-        }
-      } else if (resp.statusCode == 426) {
-        setState(() => _syncStatus = 'Update the app to sync');
-      }
-    } catch (e) {
-      setState(() => _syncStatus = 'Offline - will retry');
-    }
+    final outcome = await PendingSync.sync();
+    final all = await PendingSync.load();
+    if (!mounted) return;
+    setState(() {
+      _pendingReadings = all;
+      _syncStatus = switch (outcome.result) {
+        SyncResult.synced => 'Synced ${outcome.saved} readings',
+        SyncResult.offline => 'Offline - will retry',
+        SyncResult.failed => 'Sync error',
+        SyncResult.updateRequired => 'Update the app to sync',
+        SyncResult.unauthorized || SyncResult.nothing => '',
+      };
+    });
+    if (outcome.result == SyncResult.unauthorized) _handleUnauth();
+    if (outcome.result == SyncResult.updateRequired) AppUpdater.check();
     Future.delayed(const Duration(seconds: 3), () {
       if (mounted) setState(() => _syncStatus = '');
     });
@@ -859,6 +897,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   double _calculateBill(int consumption, String consumerType) {
+    // No water used, no water charge (as on the office's sheets); 1 cu.m. or more pays the minimum.
+    if (consumption <= 0) return 0;
     final rates = _cachedRates
         .where((r) => r['consumer_type'] == consumerType)
         .toList()
@@ -991,6 +1031,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _logout() async {
     try { await _authPost('/auth/logout', {}); } catch (_) {}
+    await PendingSync.cancel();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('auth_token');
     await prefs.remove('auth_user');
@@ -1405,13 +1446,21 @@ class _HomeScreenState extends State<HomeScreen> {
         _buildSettingsTile(Icons.location_on, 'Cached barangays', '${_cachedBarangays.length}'),
         _buildSettingsTile(Icons.people, 'Cached consumer lists', '${_cachedConsumers.length}'),
         _buildSettingsTile(Icons.pending_actions, 'Pending readings', '${_pendingReadings.length}'),
+        _buildSettingsTile(
+          Icons.battery_charging_full, 'Sync with the app closed', '',
+          trailing: _bgUnrestricted == null
+              ? null
+              : _bgUnrestricted!
+                  ? const Text('Allowed', style: TextStyle(fontWeight: FontWeight.w600, color: fbGreen))
+                  : TextButton(onPressed: _allowBackground, child: const Text('Allow')),
+        ),
         Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: SizedBox(width: double.infinity, child: FilledButton.icon(
             onPressed: () => _downloadAllData(),
             icon: const Icon(Icons.download, size: 18),
             label: const Text('Download All Data'),
           ))),
-      ], subtitle: 'Auto-syncs every 2 min, auto-downloads every 10 min'),
+      ], subtitle: 'Readings upload by themselves once online, even with the app closed. Lists refresh every 10 min.'),
       const SizedBox(height: 12),
 
       _buildSettingsSection('Bluetooth Printer', [

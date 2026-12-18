@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- "Sync with the app closed" in Settings: lets the reader exempt the app from battery
+         restrictions, so background uploads (WorkManager) are not held back. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <application
         android:label="Loboc Meter Reader"
         android:name="${applicationName}"
