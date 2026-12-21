@@ -340,6 +340,8 @@ class _ReadingScreenState extends State<ReadingScreen> {
           color: (bill.pastDue ?? 0) > 0 ? _red : null),
       const Divider(height: 18),
       _line('Total amount due', bill.total == null ? '—' : 'P ${money(bill.total!)}', strong: true, color: _blue),
+      if (dueDateFor(widget.readingDate) != null)
+        _line('Due date', dateText(dueDateFor(widget.readingDate)!), sub: 'Pay on or before this date'),
     ]);
   }
 }

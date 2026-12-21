@@ -14,8 +14,8 @@ import 'billing.dart';
 import 'reading_screen.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.6.0';
-const int appBuildNumber = 12;
+const String appVersion = '2.6.1';
+const int appBuildNumber = 13;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -964,6 +964,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           bytes += [27, 33, 24];
           bytes += '${_leftRight('AMOUNT DUE:', 'P ${money(water + (pastDue ?? 0))}')}\n'.codeUnits;
           bytes += [27, 33, 8];
+          final due = dueDateFor(_readingDate);
+          if (due != null) bytes += '${_leftRight('Due Date:', dateText(due))}\n'.codeUnits;
         }
       }
       bytes += '--------------------------------\n'.codeUnits;

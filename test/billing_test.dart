@@ -17,6 +17,20 @@ BillPreview bill(String typed, {dynamic prev = 2000, String type = 'Residential'
     BillPreview.compute(typed: typed, previousReading: prev, consumerType: type, rates: r ?? rates, balance: balance, lastConsumption: last);
 
 void main() {
+  group('due date (same as the office system: the 20th of the next month)', () {
+    test('a reading is billed under its month, due the 20th of the next', () {
+      expect(dueDateFor('2026-11-30'), DateTime(2026, 12, 20));
+      expect(dueDateFor('2026-12-21'), DateTime(2027, 1, 20)); // December rolls into January
+      expect(dueDateFor('2027-01-31'), DateTime(2027, 2, 20));
+      expect(dueDateFor(''), isNull);
+      expect(dueDateFor('not a date'), isNull);
+    });
+    test('printed as month day, year', () {
+      expect(dateText(DateTime(2027, 1, 20)), 'Jan 20, 2027');
+      expect(dateText(DateTime(2026, 12, 20)), 'Dec 20, 2026');
+    });
+  });
+
   group('water charge (same as the office system)', () {
     final res = RateTiers.of(rates, 'Residential')!;
     final com = RateTiers.of(rates, 'Commercial')!; // listed out of order on purpose
@@ -159,6 +173,12 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('REQUIERME, JOSE'), findsOneWidget);
       expect(saved, isEmpty);
+    });
+
+    testWidgets('the bill shows when it is due', (t) async {
+      await t.pumpWidget(screen(index: 0));
+      await t.scrollUntilVisible(find.text('Due date'), 200, scrollable: find.byType(Scrollable).first);
+      expect(find.text('Jan 20, 2027'), findsOneWidget); // read on 2026-12-20: December bill
     });
 
     testWidgets('a saved reading is shown and can be removed', (t) async {

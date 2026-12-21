@@ -38,6 +38,24 @@ String chargeBreakdown(int consumption, RateTiers tiers) {
   return parts.join(' + ');
 }
 
+/// Bills fall due on this day of the month after their billing period (the office's rule,
+/// BillBalance::DUE_DAY on the server). Keep the two in step.
+const int dueDay = 20;
+
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// Due date of the bill for a reading taken on [readingDate] ("2026-12-21"): the office bills a
+/// reading under its month (2026-12), due on the 20th of the next month (2027-01-20).
+/// null when the date can't be read.
+DateTime? dueDateFor(String readingDate) {
+  final d = DateTime.tryParse(readingDate.trim());
+  if (d == null) return null;
+  return DateTime(d.year, d.month + 1, dueDay); // DateTime rolls month 13 over into January
+}
+
+/// 2027-01-20 -> "Jan 20, 2027"
+String dateText(DateTime d) => '${_months[d.month - 1]} ${d.day}, ${d.year}';
+
 /// 1234.5 -> "1,234.50"
 String money(num v) {
   final neg = v < 0;
