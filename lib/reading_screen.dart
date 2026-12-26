@@ -20,6 +20,8 @@ class ReadingScreen extends StatefulWidget {
   /// Save (or with null, remove) the reading.
   final Future<void> Function(Map<String, dynamic> consumer, int? reading) onSave;
   final Future<void> Function(Map<String, dynamic> consumer, int reading) onPrint;
+  /// Print the consumer's current bill (they ask for it between readings).
+  final Future<void> Function(Map<String, dynamic> consumer) onPrintBill;
 
   const ReadingScreen({
     super.key,
@@ -32,6 +34,7 @@ class ReadingScreen extends StatefulWidget {
     required this.isSent,
     required this.onSave,
     required this.onPrint,
+    required this.onPrintBill,
   });
 
   @override
@@ -189,6 +192,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
           const SizedBox(height: 10),
           _readingCard(bill),
           const SizedBox(height: 10),
+          if (_currentBill != null) ...[_currentBillCard(_currentBill!), const SizedBox(height: 10)],
           _billCard(bill),
           if (_saved.isNotEmpty) ...[
             const SizedBox(height: 4),
@@ -255,6 +259,35 @@ class _ReadingScreenState extends State<ReadingScreen> {
         const SizedBox(height: 8),
         Text(address, style: TextStyle(color: colors.secondary, fontSize: 14)),
       ],
+    ]);
+  }
+
+  /// The bill to print on request; gives way to the new bill while a reading is typed. Not once
+  /// the consumer is read today: the reading's own Print
+  /// is the current bill then, and the downloaded one may still hold a reading since removed.
+  Map? get _currentBill {
+    final b = _c['current_bill'];
+    return b is Map && _saved.isEmpty && _ctrl.text.trim().isEmpty && '${b['reading_date']}' != widget.readingDate ? b : null;
+  }
+
+  Widget _currentBillCard(Map b) {
+    final due = num.tryParse('${b['amount_due']}') ?? 0;
+    return _card('Current bill', [
+      Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(due > 0 ? 'P ${money(due)}' : 'Paid',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: due > 0 ? colors.text : colors.greenText)),
+          const SizedBox(height: 2),
+          Text('${periodText(b['period'])}${due > 0 && b['due_date'] != null ? '  ·  Due ${isoDateText(b['due_date'])}' : ''}',
+              style: TextStyle(color: colors.secondary, fontSize: 13)),
+        ])),
+        const SizedBox(width: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () { _focus.unfocus(); widget.onPrintBill(_c); },
+          icon: const Icon(Icons.print, size: 18),
+          label: const Text('Print bill'),
+        ),
+      ]),
     ]);
   }
 

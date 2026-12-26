@@ -17,8 +17,8 @@ import 'receipt.dart';
 import 'theme.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.6.5';
-const int appBuildNumber = 17;
+const String appVersion = '2.6.6';
+const int appBuildNumber = 18;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -846,9 +846,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Future<void> _printReceipt(Map<String, dynamic> consumer, dynamic reading) async {
+  Future<void> _printReceipt(Map<String, dynamic> consumer, dynamic reading) => _printSlip(() => receiptBytes(
+        consumer: consumer, reading: reading, readingDate: _readingDate,
+        rates: _cachedRates, printedAt: DateTime.now(), readerName: _userName,
+      ));
+
+  /// The consumer's current bill, on any day.
+  Future<void> _printBill(Map<String, dynamic> consumer) =>
+      _printSlip(() => billBytes(consumer: consumer, printedAt: DateTime.now(), printedBy: _userName));
+
+  /// Print a slip, asking for a printer first when none is connected.
+  Future<void> _printSlip(List<int> Function() slip) async {
     if (!_btConnected) {
-      _showPrinterDialog(consumer, reading);
+      _showPrinterDialog(slip);
       return;
     }
     try {
@@ -857,17 +867,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         setState(() { _btConnected = false; _selectedDevice = null; });
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Printer disconnected. Please reconnect.')));
-        _showPrinterDialog(consumer, reading);
+        _showPrinterDialog(slip);
         return;
       }
     } catch (_) {}
 
     try {
-      final bytes = receiptBytes(
-        consumer: consumer, reading: reading, readingDate: _readingDate,
-        rates: _cachedRates, printedAt: DateTime.now(), readerName: _userName,
-      );
-
+      final bytes = slip();
       final result = await PrintBluetoothThermal.writeBytes(bytes);
       if (result && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Receipt printed')));
@@ -879,7 +885,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _showPrinterDialog(Map<String, dynamic> consumer, dynamic reading) {
+  void _showPrinterDialog(List<int> Function() slip) {
     _scanBtDevices();
     showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setDialogState) {
       return AlertDialog(
@@ -908,7 +914,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 onTap: () async {
                   Navigator.pop(ctx);
                   await _connectPrinter(d);
-                  if (_btConnected) _printReceipt(consumer, reading);
+                  if (_btConnected) _printSlip(slip);
                 },
               ),
             ))),
@@ -1153,6 +1159,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       isSent: (id) => !_store.pending.containsKey('${id}_$_readingDate') && _store.uploaded.containsKey('${id}_$_readingDate'),
       onSave: (c, reading) async => _saveReading(c['id'] as int, reading),
       onPrint: (c, reading) => _printReceipt(c, reading),
+      onPrintBill: _printBill,
     )));
     if (mounted) setState(() {});
   }

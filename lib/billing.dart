@@ -63,6 +63,12 @@ String isoDateText(dynamic date) {
   return d == null ? text : dateText(d);
 }
 
+/// "2026-11" -> "Nov 2026"; anything else is shown as it is.
+String periodText(dynamic period) {
+  final m = RegExp(r'^(\d{4})-(0[1-9]|1[0-2])$').firstMatch('${period ?? ''}');
+  return m == null ? '${period ?? ''}' : '${_months[int.parse(m[2]!) - 1]} ${m[1]}';
+}
+
 /// 17:05 -> "5:05 PM"
 String timeText(DateTime d) =>
     '${d.hour % 12 == 0 ? 12 : d.hour % 12}:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'AM' : 'PM'}';

@@ -119,11 +119,13 @@ void main() {
     late List<String> saved;
     late Map<int, dynamic> store;
     late Set<int> sent;
+    late String billDate;
 
     Widget screen({int index = 0}) {
       final consumers = [
         {'id': 1, 'name': 'REQUIERME, JOSE', 'account_code': 'LWS-SAW-077', 'consumer_type': 'Residential',
-         'last_reading': 2000, 'last_reading_date': '2026-11-30', 'balance': 2129, 'last_consumption': 30, 'last_bill_period': '2026-11'},
+         'last_reading': 2000, 'last_reading_date': '2026-11-30', 'balance': 2129, 'last_consumption': 30, 'last_bill_period': '2026-11',
+         'current_bill': {'period': '2026-11', 'reading_date': billDate, 'amount_due': 2129, 'due_date': '2026-12-20'}},
         {'id': 2, 'name': 'TOLEDO, SERAPION', 'account_code': 'LWS-SO-067', 'consumer_type': 'Commercial',
          'last_reading': 4407, 'last_reading_date': '2026-11-30', 'balance': 0, 'last_consumption': 13},
       ];
@@ -133,15 +135,16 @@ void main() {
         isSent: sent.contains,
         onSave: (c, r) async { saved.add('${c['id']}=$r'); if (r == null) { store.remove(c['id']); } else { store[c['id']] = r; } },
         onPrint: (c, r) async {},
+        onPrintBill: (c) async => saved.add('bill ${c['id']}'),
       ));
     }
 
-    setUp(() { saved = []; store = {}; sent = {}; });
+    setUp(() { saved = []; store = {}; sent = {}; billDate = '2026-11-30'; });
 
     testWidgets('shows the bill as the reading is typed, then Save & Next', (t) async {
       await t.pumpWidget(screen());
       expect(find.text('REQUIERME, JOSE'), findsOneWidget);
-      expect(find.text('P 2,129.00'), findsOneWidget); // past due before typing
+      expect(find.text('P 2,129.00'), findsWidgets); // current bill, and past due before typing
       await t.enterText(find.byType(TextField), '2036');
       await t.pump();
       expect(find.text('36 cu.m.'), findsOneWidget);
@@ -175,6 +178,32 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('REQUIERME, JOSE'), findsOneWidget);
       expect(saved, isEmpty);
+    });
+
+    testWidgets('the current bill can be printed without entering a reading', (t) async {
+      await t.pumpWidget(screen());
+      expect(find.text('Nov 2026  ·  Due Dec 20, 2026'), findsOneWidget);
+      await t.ensureVisible(find.text('Print bill'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Print bill'));
+      expect(saved, ['bill 1']);
+      await t.enterText(find.byType(TextField), '2036'); // reading the meter: only the new bill shows
+      await t.pump();
+      expect(find.text('Print bill'), findsNothing);
+    });
+
+    testWidgets('no current bill to print: none made, read today, or already on the server today', (t) async {
+      await t.pumpWidget(screen(index: 1)); // no bill
+      expect(find.text('Print bill'), findsNothing);
+      store[1] = 2036;
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(screen());
+      expect(find.text('Print bill'), findsNothing);
+      store.clear();
+      billDate = '2026-12-20';
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(screen());
+      expect(find.text('Print bill'), findsNothing);
     });
 
     testWidgets('the bill shows when it is due', (t) async {

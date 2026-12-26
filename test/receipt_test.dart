@@ -75,4 +75,55 @@ Thank you!''');
     expect(isoDateText('Unknown'), 'Unknown');
     expect([0, 9, 12, 23].map((h) => timeText(DateTime(2026, 1, 1, h, 7))), ['12:07 AM', '9:07 AM', '12:07 PM', '11:07 PM']);
   });
+
+  Map<String, dynamic> billed(Map<String, dynamic> change) => {
+        ...consumer,
+        'balance_as_of': DateTime(2027, 1, 8, 14, 30).toUtc().toIso8601String(),
+        'current_bill': {
+          'period': '2026-12', 'previous_reading': 6275, 'previous_reading_date': '2026-11-30', 'reading': 6290, 'reading_date': '2026-12-26',
+          'consumption': 15, 'water_charge': 120, 'meter_rental': 0, 'past_due': 1330.5, 'penalty': 0,
+          'total': 1450.5, 'paid': 1000, 'amount_due': 450.5, 'due_date': '2027-01-20', ...change,
+        },
+      };
+
+  test('the current bill, printed on another day, with a payment', () {
+    final b = billBytes(consumer: billed({}), printedAt: DateTime(2027, 1, 8, 15, 0), printedBy: 'Juan Dela Cruz');
+    expect(lines(b).join('\n').trimRight(), '''
+LOBOC MUNICIPAL
+WATERWORKS
+Water Bill
+--------------------------------
+Name:          ABAYA, MARIVIE T.
+Account:             LWS-JIM-001
+Type:                Residential
+Bill For:               Dec 2026
+--------------------------------
+Prev Reading:               6275
+Prev Date:          Nov 30, 2026
+Reading:                    6290
+Reading Date:       Dec 26, 2026
+Usage (cu.m.):                15
+--------------------------------
+Water Charge:           P 120.00
+Past Due:             P 1,330.50
+Total:                P 1,450.50
+Less Payment:        -P 1,000.00
+--------------------------------
+AMOUNT DUE:             P 450.50
+Due Date:           Jan 20, 2027
+--------------------------------
+As of:      Jan 8, 2027 2:30 PM
+Printed:    Jan 8, 2027 3:00 PM
+Printed By:       Juan Dela Cruz
+--------------------------------
+Thank you!'''.replaceAll('As of:      ', 'As of:       ').replaceAll('Printed:    ', 'Printed:     '));
+  });
+
+  test('nothing paid: no total or payment lines; fully paid: PAID and no due date', () {
+    final open = lines(billBytes(consumer: billed({'paid': 0, 'amount_due': 1450.5}), printedAt: DateTime(2027, 1, 8)));
+    expect(open.any((l) => l.startsWith('Total') || l.startsWith('Less')), isFalse);
+    final paid = lines(billBytes(consumer: billed({'paid': 1450.5, 'amount_due': 0}), printedAt: DateTime(2027, 1, 8)));
+    expect(paid, contains('Status:                     PAID'));
+    expect(paid.any((l) => l.startsWith('Due Date')), isFalse);
+  });
 }
