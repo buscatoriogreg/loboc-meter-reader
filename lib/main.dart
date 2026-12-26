@@ -17,8 +17,8 @@ import 'receipt.dart';
 import 'theme.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.6.6';
-const int appBuildNumber = 18;
+const String appVersion = '2.6.7';
+const int appBuildNumber = 19;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -41,7 +41,8 @@ class LobocSeal extends StatelessWidget {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await PendingSync.init(); // background upload of saved readings (Android WorkManager)
-  await DarkMode.load();
+  await darkMode.load();
+  await showCurrentBill.load();
   runApp(const MeterReaderApp());
 }
 
@@ -51,7 +52,7 @@ class MeterReaderApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<bool>(
-      valueListenable: DarkMode.on,
+      valueListenable: darkMode.on,
       builder: (context, dark, _) => MaterialApp(
         navigatorKey: AppUpdater.navigatorKey,
         scaffoldMessengerKey: AppUpdater.messengerKey,
@@ -1160,6 +1161,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       onSave: (c, reading) async => _saveReading(c['id'] as int, reading),
       onPrint: (c, reading) => _printReceipt(c, reading),
       onPrintBill: _printBill,
+      showCurrentBill: showCurrentBill.on.value,
     )));
     if (mounted) setState(() {});
   }
@@ -1294,15 +1296,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       const SizedBox(height: 12),
 
       _buildSettingsSection('Display', [
-        ValueListenableBuilder<bool>(
-          valueListenable: DarkMode.on,
-          builder: (context, dark, _) => _buildSettingsTile(
-            dark ? Icons.dark_mode : Icons.light_mode, 'Dark mode', '',
-            trailing: Switch(value: dark, onChanged: DarkMode.set),
-            onTap: () => DarkMode.set(!dark),
-          ),
-        ),
-      ]),
+        _buildSwitchTile(darkMode, 'Dark mode', Icons.dark_mode, Icons.light_mode),
+        _buildSwitchTile(showCurrentBill, 'Show current bill', Icons.receipt_long, Icons.receipt_long_outlined),
+      ], subtitle: 'Current bill: shows the bill and a Print bill button when you open a consumer.'),
       const SizedBox(height: 12),
 
       _buildSettingsSection('Offline Data', [
@@ -1427,6 +1423,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ]),
     );
   }
+
+  Widget _buildSwitchTile(PhoneSetting setting, String label, IconData iconOn, IconData iconOff) => ValueListenableBuilder<bool>(
+        valueListenable: setting.on,
+        builder: (context, on, _) => _buildSettingsTile(on ? iconOn : iconOff, label, '',
+            trailing: Switch(value: on, onChanged: setting.set), onTap: () => setting.set(!on)),
+      );
 
   Widget _buildSettingsTile(IconData icon, String label, String value, {Widget? trailing, VoidCallback? onTap}) {
     return ListTile(

@@ -120,6 +120,7 @@ void main() {
     late Map<int, dynamic> store;
     late Set<int> sent;
     late String billDate;
+    late bool showBill;
 
     Widget screen({int index = 0}) {
       final consumers = [
@@ -136,10 +137,11 @@ void main() {
         onSave: (c, r) async { saved.add('${c['id']}=$r'); if (r == null) { store.remove(c['id']); } else { store[c['id']] = r; } },
         onPrint: (c, r) async {},
         onPrintBill: (c) async => saved.add('bill ${c['id']}'),
+        showCurrentBill: showBill,
       ));
     }
 
-    setUp(() { saved = []; store = {}; sent = {}; billDate = '2026-11-30'; });
+    setUp(() { saved = []; store = {}; sent = {}; billDate = '2026-11-30'; showBill = true; });
 
     testWidgets('shows the bill as the reading is typed, then Save & Next', (t) async {
       await t.pumpWidget(screen());
@@ -190,6 +192,14 @@ void main() {
       await t.enterText(find.byType(TextField), '2036'); // reading the meter: only the new bill shows
       await t.pump();
       expect(find.text('Print bill'), findsNothing);
+    });
+
+    testWidgets('the current bill is hidden when the setting is off', (t) async {
+      showBill = false;
+      await t.pumpWidget(screen());
+      expect(find.text('Print bill'), findsNothing);
+      expect(find.text('CURRENT BILL'), findsNothing);
+      expect(find.byType(TextField), findsOneWidget);
     });
 
     testWidgets('no current bill to print: none made, read today, or already on the server today', (t) async {

@@ -22,6 +22,8 @@ class ReadingScreen extends StatefulWidget {
   final Future<void> Function(Map<String, dynamic> consumer, int reading) onPrint;
   /// Print the consumer's current bill (they ask for it between readings).
   final Future<void> Function(Map<String, dynamic> consumer) onPrintBill;
+  /// Menu → Display → Show current bill (off by default).
+  final bool showCurrentBill;
 
   const ReadingScreen({
     super.key,
@@ -35,6 +37,7 @@ class ReadingScreen extends StatefulWidget {
     required this.onSave,
     required this.onPrint,
     required this.onPrintBill,
+    this.showCurrentBill = false,
   });
 
   @override
@@ -267,7 +270,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
   /// is the current bill then, and the downloaded one may still hold a reading since removed.
   Map? get _currentBill {
     final b = _c['current_bill'];
-    return b is Map && _saved.isEmpty && _ctrl.text.trim().isEmpty && '${b['reading_date']}' != widget.readingDate ? b : null;
+    return widget.showCurrentBill && b is Map && _saved.isEmpty && _ctrl.text.trim().isEmpty && '${b['reading_date']}' != widget.readingDate ? b : null;
   }
 
   Widget _currentBillCard(Map b) {

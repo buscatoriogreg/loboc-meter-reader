@@ -9,15 +9,26 @@ void main() {
 
   test('light until switched; the choice is kept on the phone', () async {
     SharedPreferences.setMockInitialValues({});
-    await DarkMode.load();
-    expect(DarkMode.on.value, isFalse);
-    await DarkMode.set(true);
-    DarkMode.on.value = false; // app closed and opened again
-    await DarkMode.load();
-    expect(DarkMode.on.value, isTrue);
-    await DarkMode.set(false);
-    await DarkMode.load();
-    expect(DarkMode.on.value, isFalse);
+    await darkMode.load();
+    expect(darkMode.on.value, isFalse);
+    await darkMode.set(true);
+    darkMode.on.value = false; // app closed and opened again
+    await darkMode.load();
+    expect(darkMode.on.value, isTrue);
+    await darkMode.set(false);
+    await darkMode.load();
+    expect(darkMode.on.value, isFalse);
+  });
+
+  test('the current bill is hidden until switched on; each switch is kept by itself', () async {
+    SharedPreferences.setMockInitialValues({});
+    await showCurrentBill.load();
+    expect(showCurrentBill.on.value, isFalse);
+    await showCurrentBill.set(true);
+    showCurrentBill.on.value = false;
+    await showCurrentBill.load();
+    await darkMode.load();
+    expect([showCurrentBill.on.value, darkMode.on.value], [true, false]);
   });
 
   double contrast(Color a, Color b) {

@@ -44,25 +44,31 @@ extension StateColors on State {
   AppColors get colors => AppColors.of(context);
 }
 
-/// Dark mode on/off, kept on the phone. Light until the reader switches.
-class DarkMode {
-  static const String prefsKey = 'dark_mode';
-  static final ValueNotifier<bool> on = ValueNotifier(false);
+/// An on/off choice in the Menu tab, kept on the phone. Off until the reader switches it on.
+class PhoneSetting {
+  final String prefsKey;
+  final ValueNotifier<bool> on = ValueNotifier(false);
+  PhoneSetting(this.prefsKey);
 
-  /// Read the saved choice; call before the first frame so the app doesn't start in the wrong mode.
-  static Future<void> load() async {
+  /// Read the saved choice; call before the first frame.
+  Future<void> load() async {
     try {
       on.value = (await SharedPreferences.getInstance()).getBool(prefsKey) ?? false;
     } catch (_) {}
   }
 
-  static Future<void> set(bool value) async {
+  Future<void> set(bool value) async {
     on.value = value;
     try {
       await (await SharedPreferences.getInstance()).setBool(prefsKey, value);
     } catch (_) {}
   }
 }
+
+final darkMode = PhoneSetting('dark_mode');
+
+/// The Current bill card (Print bill) on the reading screen.
+final showCurrentBill = PhoneSetting('show_current_bill');
 
 /// Status bar icons that can be read on the app's background.
 SystemUiOverlayStyle overlayStyle(bool dark) => SystemUiOverlayStyle(
