@@ -69,6 +69,16 @@ String money(num v) {
   return '${neg ? '-' : ''}$buf${s.substring(s.length - 3)}';
 }
 
+/// The consumer as they were before the reading of [date]. Once a reading is uploaded and the list
+/// downloaded again, the consumer's latest reading (and maybe a new bill in the balance) is that
+/// reading itself; correcting, removing or printing it must go by the one before (`before_last`).
+Map<String, dynamic> consumerBefore(Map consumer, String date) {
+  final c = Map<String, dynamic>.from(consumer);
+  final before = c['before_last'];
+  if (before is Map && c['last_reading_date']?.toString() == date) c.addAll(Map<String, dynamic>.from(before));
+  return c;
+}
+
 /// The bill for one typed reading.
 class BillPreview {
   /// The typed reading, or null when the box is empty or not a whole number.

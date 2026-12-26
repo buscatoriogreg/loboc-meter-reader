@@ -118,6 +118,7 @@ void main() {
   group('reading screen', () {
     late List<String> saved;
     late Map<int, dynamic> store;
+    late Set<int> sent;
 
     Widget screen({int index = 0}) {
       final consumers = [
@@ -129,12 +130,13 @@ void main() {
       return MaterialApp(home: ReadingScreen(
         consumers: consumers, initialIndex: index, readingDate: '2026-12-20', barangayName: 'Pob. Sawang', rates: rates,
         savedReading: (id) => store[id],
+        isSent: sent.contains,
         onSave: (c, r) async { saved.add('${c['id']}=$r'); if (r == null) { store.remove(c['id']); } else { store[c['id']] = r; } },
         onPrint: (c, r) async {},
       ));
     }
 
-    setUp(() { saved = []; store = {}; });
+    setUp(() { saved = []; store = {}; sent = {}; });
 
     testWidgets('shows the bill as the reading is typed, then Save & Next', (t) async {
       await t.pumpWidget(screen());
@@ -186,13 +188,38 @@ void main() {
       await t.pumpWidget(screen(index: 1));
       expect(find.text('Saved: 4420'), findsOneWidget);
       expect(find.text('P 130.00'), findsWidgets); // commercial: 100 + 3 x 10
-      await t.scrollUntilVisible(find.text('Remove saved reading'), 200, scrollable: find.byType(Scrollable).first);
-      await t.tap(find.text('Remove saved reading'));
+      await t.scrollUntilVisible(find.text('Remove reading'), 200, scrollable: find.byType(Scrollable).first);
+      await t.tap(find.text('Remove reading'));
       await t.pumpAndSettle();
       await t.tap(find.text('Remove'));
       await t.pumpAndSettle();
       expect(saved, ['2=null']);
       expect(find.text('Saved: 4420'), findsNothing);
     });
+
+    testWidgets('removing a reading already sent says it leaves the office records too', (t) async {
+      store[2] = 4420;
+      sent = {2};
+      await t.pumpWidget(screen(index: 1));
+      expect(find.text('Sent: 4420'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('Remove reading'), 200, scrollable: find.byType(Scrollable).first);
+      await t.tap(find.text('Remove reading'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('already sent'), findsOneWidget);
+      await t.tap(find.text('Remove'));
+      await t.pumpAndSettle();
+      expect(saved, ['2=null']);
+    });
+  });
+
+  test('a sent reading is compared with the one before it, not with itself', () {
+    final c = {
+      'id': 1, 'last_reading': 6290, 'last_reading_date': '2026-12-31', 'balance': 1450.5, 'last_consumption': 15,
+      'before_last': {'last_reading': 6275, 'last_reading_date': '2026-11-30', 'balance': 1330.5, 'last_consumption': 21},
+    };
+    final same = consumerBefore(c, '2026-12-31');
+    expect([same['last_reading'], same['last_reading_date'], same['balance'], same['last_consumption']], [6275, '2026-11-30', 1330.5, 21]);
+    expect(consumerBefore(c, '2027-01-31')['last_reading'], 6290);
+    expect(consumerBefore({'id': 1, 'last_reading': 5, 'last_reading_date': '2026-12-31'}, '2026-12-31')['last_reading'], 5);
   });
 }

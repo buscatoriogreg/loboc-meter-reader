@@ -14,8 +14,8 @@ import 'billing.dart';
 import 'reading_screen.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.6.1';
-const int appBuildNumber = 13;
+const String appVersion = '2.6.2';
+const int appBuildNumber = 14;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -549,7 +549,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final Map<int, TextEditingController> _readingControllers = {};
   final _searchCtrl = TextEditingController();
 
-  Map<String, dynamic> _pendingReadings = {};
+  /// Readings waiting to be sent, readings already sent, and removals waiting to be sent.
+  ReadingStore _store = const ReadingStore();
   Map<String, List<dynamic>> _cachedConsumers = {};
   List<dynamic> _cachedBarangays = [];
   List<dynamic> _cachedRates = [];
@@ -588,8 +589,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // A background job may have uploaded readings while the app was away.
     PendingSync.load().then((all) {
       if (!mounted) return;
-      setState(() => _pendingReadings = all);
-      if (all.isNotEmpty) _syncPending();
+      setState(() => _store = all);
+      if (all.waiting > 0) _syncPending();
     });
     _checkBackgroundAllowed();
   }
@@ -662,8 +663,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final barangaysStr = prefs.getString('cached_barangays');
     final consumersStr = prefs.getString('cached_consumers');
     final ratesStr = prefs.getString('cached_rates');
-    _pendingReadings = await PendingSync.load();
-    if (_pendingReadings.isNotEmpty) PendingSync.syncSoon();
+    _store = await PendingSync.load();
+    if (_store.waiting > 0) PendingSync.syncSoon();
     if (barangaysStr != null) _cachedBarangays = json.decode(barangaysStr);
     if (consumersStr != null) {
       _cachedConsumers = (json.decode(consumersStr) as Map<String, dynamic>)
@@ -688,7 +689,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final connectivity = await Connectivity().checkConnectivity();
       if (connectivity.contains(ConnectivityResult.none)) return;
       _autoDownloading = true;
-      if (_pendingReadings.isNotEmpty) await _syncPending();
+      if (_store.waiting > 0) await _syncPending();
       await _downloadAllData(silent: true);
       _autoDownloading = false;
     } catch (_) {
@@ -714,9 +715,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _loadConsumers(Map<String, dynamic> barangay) async {
     setState(() { _selectedBarangay = barangay; _loading = true; });
     try {
+      final asked = DateTime.now();
       final resp = await _authGet('/reader/consumers/${barangay['id']}');
       if (resp.statusCode == 200) {
         _consumers = json.decode(resp.body);
+        _store = await PendingSync.reconcile(_consumers, asked);
         _cachedConsumers[barangay['id'].toString()] = _consumers;
         await _saveOfflineData();
       }
@@ -726,7 +729,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _readingControllers.clear();
     for (var c in _consumers) {
       final key = '${c['id']}_$_readingDate';
-      final existing = _pendingReadings[key];
+      final existing = _store[key];
       _readingControllers[c['id']] = TextEditingController(text: existing?.toString() ?? '');
     }
     setState(() => _loading = false);
@@ -741,44 +744,55 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (newVal != null && lastReading != null) {
         final prev = int.tryParse('$lastReading') ?? 0;
         if (newVal < prev) {
+          // Not saved. A reading already sent stays: the reader may still be typing.
           _readingErrors[consumerId] = 'Must be >= $prev';
-          _pendingReadings.remove(key);
-          _persistReading(key, null);
+          _applyStore(PendingSync.discardUnsent(key));
           setState(() {});
           return;
         }
       }
       _readingErrors.remove(consumerId);
-      _pendingReadings[key] = newVal ?? value.trim();
-      _persistReading(key, _pendingReadings[key]);
+      final reading = newVal ?? value.trim();
+      _store = ReadingStore(
+        pending: {..._store.pending, key: reading},
+        uploaded: _store.uploaded,
+        removals: {..._store.removals}..remove(key),
+      );
+      _applyStore(PendingSync.put(key, reading));
     } else {
       _readingErrors.remove(consumerId);
-      _pendingReadings.remove(key);
-      _persistReading(key, null);
+      _store = ReadingStore(
+        pending: {..._store.pending}..remove(key),
+        uploaded: {..._store.uploaded}..remove(key),
+        removals: {..._store.removals, if (_store.uploaded.containsKey(key)) key},
+      );
+      _applyStore(PendingSync.remove(key));
     }
     setState(() {});
   }
 
-  /// Store one reading (null = remove) and have Android upload it once online, even if the app
-  /// is closed by then.
-  void _persistReading(String key, dynamic value) {
-    PendingSync.put(key, value).then((all) {
+  /// Show the readings as stored after a change, and have Android upload what is waiting once
+  /// online, even if the app is closed by then.
+  void _applyStore(Future<ReadingStore> change) {
+    change.then((all) {
       if (!mounted) return;
-      setState(() => _pendingReadings = all);
-      if (all.isNotEmpty) PendingSync.syncSoon();
+      setState(() => _store = all);
+      if (all.waiting > 0) PendingSync.syncSoon();
     });
   }
 
   Future<void> _syncPending() async {
-    if (_pendingReadings.isEmpty) return;
+    if (_store.waiting == 0) return;
     setState(() => _syncStatus = 'Syncing...');
     final outcome = await PendingSync.sync();
     final all = await PendingSync.load();
     if (!mounted) return;
     setState(() {
-      _pendingReadings = all;
+      _store = all;
       _syncStatus = switch (outcome.result) {
-        SyncResult.synced => 'Synced ${outcome.saved} readings',
+        SyncResult.synced => outcome.removed == 0
+            ? 'Synced ${outcome.saved} readings'
+            : 'Synced ${outcome.saved} readings, removed ${outcome.removed}',
         SyncResult.offline => 'Offline - will retry',
         SyncResult.failed => 'Sync error',
         SyncResult.updateRequired => 'Update the app to sync',
@@ -787,9 +801,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
     if (outcome.result == SyncResult.unauthorized) _handleUnauth();
     if (outcome.result == SyncResult.updateRequired) AppUpdater.check();
+    if (outcome.kept.isNotEmpty) _showKept(outcome.kept);
     Future.delayed(const Duration(seconds: 3), () {
       if (mounted) setState(() => _syncStatus = '');
     });
+  }
+
+  String _consumerName(String id) {
+    for (final consumers in _cachedConsumers.values) {
+      for (final c in consumers) {
+        if ('${c['id']}' == id) return '${c['name']}';
+      }
+    }
+    return 'Consumer #$id';
+  }
+
+  /// Readings the office's records would not let go of: they are back on the list; say why.
+  void _showKept(Map<String, String> kept) {
+    for (final key in kept.keys) {
+      final id = int.tryParse(key.split('_').first);
+      if (key == '${id}_$_readingDate') _readingControllers[id]?.text = '${_store[key] ?? ''}';
+    }
+    showDialog(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Reading not removed'),
+      content: SingleChildScrollView(child: Text(
+          kept.entries.map((e) => '${_consumerName(e.key.split('_').first)}: ${e.value}').join('\n\n'))),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+    ));
   }
 
   Future<void> _downloadAllData({bool silent = false}) async {
@@ -801,9 +839,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _barangays = _cachedBarangays;
         int totalConsumers = 0;
         for (var b in _cachedBarangays) {
+          final asked = DateTime.now();
           final cResp = await _authGet('/reader/consumers/${b['id']}');
           if (cResp.statusCode == 200) {
             final consumers = json.decode(cResp.body);
+            _store = await PendingSync.reconcile(consumers, asked);
             _cachedConsumers[b['id'].toString()] = List<dynamic>.from(consumers);
             totalConsumers += consumers.length as int;
           }
@@ -925,15 +965,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
 
       List<int> bytes = [];
-      // ESC @ reset, then ESC E 1 (emphasized) for darker text on weak paper.
-      // ESC ! 8 / 24 keep emphasis on (8 = emphasized, 16 = double height).
+      // ESC @ reset, then normal weight: ESC ! 0 = normal, 16 = double height.
+      // (2.5.4 - 2.6.1 printed in bold for weak paper: ESC E 1 and ESC ! 8 / 24.)
       bytes += [27, 64];
-      bytes += [27, 69, 1];
       bytes += [27, 97, 1];
-      bytes += [27, 33, 24];
+      bytes += [27, 33, 16];
       bytes += 'LOBOC MUNICIPAL\n'.codeUnits;
       bytes += 'WATERWORKS\n'.codeUnits;
-      bytes += [27, 33, 8];
+      bytes += [27, 33, 0];
       bytes += 'Meter Reading Receipt\n'.codeUnits;
       bytes += [27, 97, 0];
       bytes += '--------------------------------\n'.codeUnits;
@@ -961,9 +1000,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           bytes += '${_leftRight('Water Charge:', 'P ${money(water)}')}\n'.codeUnits;
           if (pastDue != null) bytes += '${_leftRight('Past Due:', 'P ${money(pastDue)}')}\n'.codeUnits;
           bytes += '--------------------------------\n'.codeUnits;
-          bytes += [27, 33, 24];
+          bytes += [27, 33, 16];
           bytes += '${_leftRight('AMOUNT DUE:', 'P ${money(water + (pastDue ?? 0))}')}\n'.codeUnits;
-          bytes += [27, 33, 8];
+          bytes += [27, 33, 0];
           final due = dueDateFor(_readingDate);
           if (due != null) bytes += '${_leftRight('Due Date:', dateText(due))}\n'.codeUnits;
         }
@@ -1056,10 +1095,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(12)),
                 child: Text(_syncStatus, style: const TextStyle(fontSize: 12, color: fbBlue, fontWeight: FontWeight.w600)),
               ))),
-          if (_pendingReadings.isNotEmpty)
+          if (_store.waiting > 0)
             Padding(padding: const EdgeInsets.only(right: 4),
               child: Badge(
-                label: Text('${_pendingReadings.length}'),
+                label: Text('${_store.waiting}'),
                 backgroundColor: const Color(0xFFFA383E),
                 child: IconButton(icon: const Icon(Icons.sync, color: fbBlue), onPressed: _syncPending, tooltip: 'Sync now'),
               )),
@@ -1081,10 +1120,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           destinations: [
             const NavigationDestination(icon: Icon(Icons.water_drop_outlined), selectedIcon: Icon(Icons.water_drop), label: 'Readings'),
             NavigationDestination(
-              icon: Badge(isLabelVisible: _pendingReadings.isNotEmpty, label: Text('${_pendingReadings.length}'),
+              icon: Badge(isLabelVisible: _store.waiting > 0, label: Text('${_store.waiting}'),
                 backgroundColor: const Color(0xFFFA383E),
                 child: const Icon(Icons.pending_actions_outlined)),
-              selectedIcon: Badge(isLabelVisible: _pendingReadings.isNotEmpty, label: Text('${_pendingReadings.length}'),
+              selectedIcon: Badge(isLabelVisible: _store.waiting > 0, label: Text('${_store.waiting}'),
                 backgroundColor: const Color(0xFFFA383E),
                 child: const Icon(Icons.pending_actions)),
               label: 'Pending',
@@ -1121,13 +1160,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(_readingDate, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: fbDarkText)),
             const SizedBox(height: 2),
-            Text('${_pendingReadings.length} pending readings', style: const TextStyle(color: fbSecondaryText, fontSize: 14)),
+            Text('${_store.waiting} pending readings', style: const TextStyle(color: fbSecondaryText, fontSize: 14)),
           ])),
-          if (_pendingReadings.isNotEmpty)
+          if (_store.waiting > 0)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(color: const Color(0xFFFA383E), borderRadius: BorderRadius.circular(16)),
-              child: Text('${_pendingReadings.length}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+              child: Text('${_store.waiting}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
             ),
         ]),
       ),
@@ -1178,7 +1217,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final search = _searchCtrl.text.toLowerCase();
     final filtered = search.isEmpty ? _consumers
         : _consumers.where((c) => c['name'].toString().toLowerCase().contains(search) || c['account_code'].toString().toLowerCase().contains(search)).toList();
-    final readCount = _consumers.where((c) => _pendingReadings.containsKey('${c['id']}_$_readingDate')).length;
+    final readCount = _consumers.where((c) => _store['${c['id']}_$_readingDate'] != null).length;
 
     return Column(children: [
       // Header
@@ -1199,7 +1238,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               Text(_readingDate, style: const TextStyle(color: fbSecondaryText, fontSize: 13)),
             ]),
           ])),
-          if (readCount > 0)
+          if (_store.waiting > 0)
             FilledButton.icon(onPressed: _syncPending, icon: const Icon(Icons.sync, size: 18), label: const Text('Sync')),
         ]),
       ),
@@ -1228,9 +1267,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           padding: const EdgeInsets.only(bottom: 8),
           itemCount: filtered.length,
           itemBuilder: (context, index) {
-            final c = filtered[index];
+            final c = consumerBefore(filtered[index] as Map, _readingDate);
             final key = '${c['id']}_$_readingDate';
-            final hasReading = _pendingReadings.containsKey(key);
+            final hasReading = _store[key] != null;
+            final sent = hasReading && !_store.pending.containsKey(key);
             final owed = double.tryParse('${c['balance'] ?? ''}');
             return Container(
               margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -1253,7 +1293,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Icon(
-                      hasReading ? Icons.check : Icons.speed,
+                      sent ? Icons.cloud_done : hasReading ? Icons.check : Icons.speed,
                       color: hasReading ? Colors.white : fbSecondaryText,
                       size: 20,
                     ),
@@ -1303,7 +1343,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       Padding(padding: const EdgeInsets.only(top: 6),
                         child: SizedBox(width: 90, height: 30,
                           child: TextButton.icon(
-                            onPressed: () => _printReceipt(Map<String, dynamic>.from(c), _pendingReadings[key]),
+                            onPressed: () => _printReceipt(c, _store[key]),
                             icon: const Icon(Icons.print, size: 14),
                             label: const Text('Print', style: TextStyle(fontSize: 12)),
                             style: TextButton.styleFrom(
@@ -1325,14 +1365,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Full-screen reading for one consumer, with Next/Previous through the list as shown.
   Future<void> _openReadingScreen(List<dynamic> shown, int index) async {
     FocusScope.of(context).unfocus();
-    final consumers = shown.map((c) => Map<String, dynamic>.from(c as Map)).toList();
+    final consumers = shown.map((c) => consumerBefore(c as Map, _readingDate)).toList();
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReadingScreen(
       consumers: consumers,
       initialIndex: index,
       readingDate: _readingDate,
       barangayName: '${_selectedBarangay?['name'] ?? ''}',
       rates: _cachedRates,
-      savedReading: (id) => _pendingReadings['${id}_$_readingDate'],
+      savedReading: (id) => _store['${id}_$_readingDate'],
+      isSent: (id) => !_store.pending.containsKey('${id}_$_readingDate') && _store.uploaded.containsKey('${id}_$_readingDate'),
       onSave: (c, reading) async {
         final text = reading?.toString() ?? '';
         _readingControllers[c['id']]?.text = text;
@@ -1344,7 +1385,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildPendingList() {
-    if (_pendingReadings.isEmpty) {
+    if (_store.waiting == 0) {
       return Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
         Container(
           padding: const EdgeInsets.all(20),
@@ -1357,7 +1398,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         const Text('All readings have been synced', style: TextStyle(color: fbSecondaryText, fontSize: 14)),
       ]));
     }
-    final entries = _pendingReadings.entries.toList();
+    // null = a reading that was sent and is to be removed.
+    final entries = [..._store.pending.entries, for (final key in _store.removals) MapEntry<String, dynamic>(key, null)];
     final grouped = <String, List<MapEntry<String, dynamic>>>{};
     for (var entry in entries) {
       final parts = entry.key.split('_');
@@ -1391,12 +1433,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ...dateGroup.value.map((entry) {
               final parts = entry.key.split('_');
               final consumerId = parts[0];
-              String consumerName = 'Consumer #$consumerId';
-              for (var consumers in _cachedConsumers.values) {
-                for (var c in consumers) {
-                  if (c['id'].toString() == consumerId) { consumerName = c['name']; break; }
-                }
-              }
+              final consumerName = _consumerName(consumerId);
+              final removal = entry.value == null;
               return Container(
                 margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
                 decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
@@ -1405,13 +1443,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   leading: Container(
                     width: 40, height: 40,
                     decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(10)),
-                    child: const Icon(Icons.speed, color: fbBlue, size: 20),
+                    child: Icon(removal ? Icons.delete_outline : Icons.speed, color: removal ? const Color(0xFFD93025) : fbBlue, size: 20),
                   ),
                   title: Text(consumerName, style: const TextStyle(fontWeight: FontWeight.w600, color: fbDarkText)),
                   trailing: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(16)),
-                    child: Text('${entry.value}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: fbBlue)),
+                    child: Text(removal ? 'To be removed' : '${entry.value}',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: removal ? 13 : 16, color: removal ? const Color(0xFFD93025) : fbBlue)),
                   ),
                 ),
               );
@@ -1477,7 +1516,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _buildSettingsSection('Offline Data', [
         _buildSettingsTile(Icons.location_on, 'Cached barangays', '${_cachedBarangays.length}'),
         _buildSettingsTile(Icons.people, 'Cached consumer lists', '${_cachedConsumers.length}'),
-        _buildSettingsTile(Icons.pending_actions, 'Pending readings', '${_pendingReadings.length}'),
+        _buildSettingsTile(Icons.pending_actions, 'Pending readings', '${_store.waiting}'),
         _buildSettingsTile(
           Icons.battery_charging_full, 'Sync with the app closed', '',
           trailing: _bgUnrestricted == null

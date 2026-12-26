@@ -119,8 +119,153 @@ void main() {
       PendingSync.put('1_2026-12-31', 100),
       PendingSync.put('2_2026-12-31', 200),
       PendingSync.put('3_2026-12-31', 300),
-      PendingSync.put('2_2026-12-31', null),
+      PendingSync.remove('2_2026-12-31'),
     ]);
     expect(await stored(), {'1_2026-12-31': 100, '3_2026-12-31': 300});
+  });
+
+  // ─── Removing readings that were already sent (2.6.2) ─────────────────────
+
+  const key = '1_2026-12-31';
+
+  /// A small stand-in for the server: keeps readings by key and handles removals like it does.
+  MockClient server(Map<String, dynamic> db, {List<Map>? bodies, Map<String, dynamic>? keep}) => MockClient((req) async {
+        final body = json.decode(req.body) as Map;
+        bodies?.add(body);
+        final results = <Map>[];
+        for (final r in (body['removed'] as List?) ?? []) {
+          final k = '${r['consumer_id']}_${r['reading_date']}';
+          final base = {'action': 'remove', 'consumer_id': r['consumer_id'], 'reading_date': r['reading_date']};
+          if (keep != null) {
+            results.add({...base, ...keep});
+          } else {
+            db.remove(k);
+            results.add({...base, 'status': 'removed'});
+          }
+        }
+        for (final r in body['readings'] as List) {
+          db['${r['consumer_id']}_${r['reading_date']}'] = r['meter_reading'];
+          results.add({'consumer_id': r['consumer_id'], 'reading_date': r['reading_date'], 'status': 'saved'});
+        }
+        return http.Response(json.encode({'status': 'ok', 'saved': (body['readings'] as List).length, 'results': results}), 200);
+      });
+
+  test('a sent reading stays on the phone as sent, and removing it deletes it on the server', () async {
+    start({key: 100});
+    final db = <String, dynamic>{};
+    final bodies = <Map>[];
+    await PendingSync.sync(client: server(db, bodies: bodies));
+    expect(db, {key: 100});
+    var s = await PendingSync.load();
+    expect(s[key], 100);
+    expect(s.waiting, 0);
+    expect(bodies.single.containsKey('removed'), isFalse);
+
+    s = await PendingSync.remove(key);
+    expect(s[key], isNull);
+    expect(s.waiting, 1);
+
+    // Offline first: the removal waits.
+    await PendingSync.sync(client: MockClient((_) async => throw http.ClientException('no route')));
+    expect((await PendingSync.load()).removals, {key});
+
+    final out = await PendingSync.sync(client: server(db, bodies: bodies));
+    expect(out.removed, 1);
+    expect(bodies.last['removed'], [{'consumer_id': 1, 'reading_date': '2026-12-31', 'was': [100]}]);
+    expect(db, isEmpty);
+    s = await PendingSync.load();
+    expect(s.waiting, 0);
+    expect(s[key], isNull);
+  });
+
+  test('a reading removed before it was sent sends nothing', () async {
+    start({});
+    await PendingSync.put(key, 100);
+    expect((await PendingSync.remove(key)).waiting, 0);
+    expect((await PendingSync.sync(client: server({}))).result, SyncResult.nothing);
+  });
+
+  test('an upload without an answer may have arrived, so removing it still asks the server', () async {
+    start({key: 100});
+    await PendingSync.sync(client: MockClient((_) async => throw http.ClientException('connection lost')));
+    expect((await PendingSync.remove(key)).removals, {key});
+  });
+
+  test('removed, then read again before syncing: only the new reading is sent', () async {
+    start({key: 100});
+    final db = <String, dynamic>{};
+    final bodies = <Map>[];
+    await PendingSync.sync(client: server(db));
+    await PendingSync.remove(key);
+    await PendingSync.put(key, 105);
+    await PendingSync.sync(client: server(db, bodies: bodies));
+    expect(bodies.single.containsKey('removed'), isFalse);
+    expect(db, {key: 105});
+
+    // Every value sent goes with a later removal.
+    await PendingSync.remove(key);
+    await PendingSync.sync(client: server(db, bodies: bodies));
+    expect(bodies.last['removed'][0]['was'], [100, 105]);
+    expect(db, isEmpty);
+  });
+
+  test('removed while its upload is under way: deleted at the next sync', () async {
+    start({key: 100});
+    late Future<ReadingStore> removal;
+    await PendingSync.sync(client: ok(during: () async { removal = PendingSync.remove(key); }));
+    expect((await removal).removals, {key});
+    expect((await PendingSync.load())[key], isNull);
+  });
+
+  test('a removal the server refuses brings the reading back with the reason', () async {
+    start({key: 100});
+    await PendingSync.sync(client: server({}));
+    await PendingSync.remove(key);
+    final out = await PendingSync.sync(client: server({}, keep: {'status': 'kept', 'meter_reading': 110, 'message': 'Has a payment'}));
+    expect(out.removed, 0);
+    expect(out.kept, {key: 'Has a payment'});
+    final s = await PendingSync.load();
+    expect(s[key], 110);
+    expect(s.waiting, 0);
+  });
+
+  test('a server that does not answer the removal is asked again', () async {
+    start({key: 100});
+    await PendingSync.sync(client: server({}));
+    await PendingSync.remove(key);
+    await PendingSync.sync(client: ok());
+    expect((await PendingSync.load()).removals, {key});
+  });
+
+  test('a refused reading is not shown as sent', () async {
+    start({key: 100});
+    await PendingSync.sync(client: MockClient((_) async => http.Response(json.encode({'status': 'ok', 'saved': 0,
+      'results': [{'consumer_id': 1, 'reading_date': '2026-12-31', 'status': 'error', 'message': 'Closed'}]}), 200)));
+    final s = await PendingSync.load();
+    expect(s[key], isNull);
+    expect(s.waiting, 0);
+  });
+
+  test('a too-low value while typing does not remove the sent reading', () async {
+    start({key: 100});
+    await PendingSync.sync(client: server({}));
+    final s = await PendingSync.discardUnsent(key);
+    expect(s[key], 100);
+    expect(s.waiting, 0);
+  });
+
+  test('readings the office deleted or corrected follow the downloaded list', () async {
+    start({key: 100, '2_2026-12-31': 200, '3_2026-12-31': 300});
+    final before = DateTime.now().subtract(const Duration(minutes: 1));
+    await PendingSync.sync(client: server({}));
+    final list = [
+      {'id': 1, 'last_reading': 90, 'last_reading_date': '2026-11-30'},
+      {'id': 2, 'last_reading': 205, 'last_reading_date': '2026-12-31'},
+      {'id': 3, 'last_reading': 300, 'last_reading_date': '2026-12-31'},
+    ];
+    // Asked before the upload: the list may be older than the readings.
+    expect((await PendingSync.reconcile(list, before)).uploaded, {key: 100, '2_2026-12-31': 200, '3_2026-12-31': 300});
+    final s = await PendingSync.reconcile(list, DateTime.now().add(const Duration(seconds: 1)));
+    expect(s.uploaded, {'2_2026-12-31': 205, '3_2026-12-31': 300});
   });
 }

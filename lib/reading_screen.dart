@@ -20,8 +20,10 @@ class ReadingScreen extends StatefulWidget {
   final String readingDate;
   final String barangayName;
   final List<dynamic> rates;
-  /// The reading saved on this phone for a consumer (null = none).
+  /// The reading saved on this phone for a consumer, sent or not (null = none).
   final dynamic Function(int consumerId) savedReading;
+  /// Whether that reading was already sent to the office.
+  final bool Function(int consumerId) isSent;
   /// Save (or with null, remove) the reading.
   final Future<void> Function(Map<String, dynamic> consumer, int? reading) onSave;
   final Future<void> Function(Map<String, dynamic> consumer, int reading) onPrint;
@@ -34,6 +36,7 @@ class ReadingScreen extends StatefulWidget {
     required this.barangayName,
     required this.rates,
     required this.savedReading,
+    required this.isSent,
     required this.onSave,
     required this.onPrint,
   });
@@ -142,11 +145,14 @@ class _ReadingScreenState extends State<ReadingScreen> {
   }
 
   Future<void> _remove() async {
+    final sent = widget.isSent(_id);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Remove saved reading?'),
-        content: Text('Remove the reading $_saved for ${_c['name']} from this phone?'),
+        title: const Text('Remove reading?'),
+        content: Text(sent
+            ? 'The reading $_saved for ${_c['name']} was already sent. It will also be removed from the office\'s records once the phone is online.'
+            : 'Remove the reading $_saved for ${_c['name']}?'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
@@ -196,7 +202,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
             Align(child: TextButton.icon(
               onPressed: _busy ? null : _remove,
               icon: const Icon(Icons.delete_outline, size: 18, color: _red),
-              label: const Text('Remove saved reading', style: TextStyle(color: _red)),
+              label: const Text('Remove reading', style: TextStyle(color: _red)),
             )),
           ],
         ]),
@@ -250,7 +256,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
       Wrap(spacing: 8, runSpacing: 6, children: [
         _chip(type, bg: type == 'Residential' ? _lightBlue : const Color(0xFFFFF3E0), fg: type == 'Residential' ? _blue : _amber),
         _chip(widget.barangayName, bg: _bg, fg: _dark),
-        if (_saved.isNotEmpty) _chip('Saved: $_saved', bg: const Color(0xFFE6F4EA), fg: const Color(0xFF137333)),
+        if (_saved.isNotEmpty) _chip('${widget.isSent(_id) ? 'Sent' : 'Saved'}: $_saved', bg: const Color(0xFFE6F4EA), fg: const Color(0xFF137333)),
       ]),
       if (address.isNotEmpty) ...[
         const SizedBox(height: 8),
