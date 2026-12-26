@@ -272,12 +272,12 @@ class _ReadingScreenState extends State<ReadingScreen> {
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Previous', style: TextStyle(color: _grey, fontSize: 14)),
           Text(prev == null ? '—' : '$prev', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: _dark)),
-          Text(prev == null ? 'No reading yet' : '${_c['last_reading_date'] ?? ''}', style: const TextStyle(color: _grey, fontSize: 13)),
+          Text(prev == null ? 'No reading yet' : isoDateText(_c['last_reading_date']), style: const TextStyle(color: _grey, fontSize: 13)),
         ])),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Reading date', style: TextStyle(color: _grey, fontSize: 14)),
           const SizedBox(height: 6),
-          Text(widget.readingDate, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: _dark)),
+          Text(isoDateText(widget.readingDate), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: _dark)),
         ])),
       ]),
       const SizedBox(height: 14),
@@ -333,7 +333,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
     final lastUse = _c['last_consumption'];
     final period = _c['last_bill_period'];
     final asOf = DateTime.tryParse('${_c['balance_as_of'] ?? ''}')?.toLocal();
-    final asOfText = asOf == null ? null : 'As of ${asOf.month}/${asOf.day}/${asOf.year % 100} ${asOf.hour.toString().padLeft(2, '0')}:${asOf.minute.toString().padLeft(2, '0')}';
+    final asOfText = asOf == null ? null : 'As of ${dateText(asOf)} ${timeText(asOf)}';
     final type = (_c['consumer_type'] ?? 'Residential').toString();
     return _card('Bill', [
       _line('Consumption',

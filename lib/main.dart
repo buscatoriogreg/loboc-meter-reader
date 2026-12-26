@@ -12,10 +12,11 @@ import 'app_updater.dart';
 import 'background_sync.dart';
 import 'billing.dart';
 import 'reading_screen.dart';
+import 'receipt.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.6.2';
-const int appBuildNumber = 14;
+const String appVersion = '2.6.3';
+const int appBuildNumber = 15;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -931,19 +932,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  String _padRight(String text, int width) => text.length >= width ? text : text + ' ' * (width - text.length);
-  String _padLeft(String text, int width) => text.length >= width ? text : ' ' * (width - text.length) + text;
-  String _leftRight(String left, String right, {int width = 32}) {
-    final gap = width - left.length - right.length;
-    return left + (gap > 0 ? ' ' * gap : ' ') + right;
-  }
-
-  /// Water charge for the printed receipt; same rule as the reading screen (lib/billing.dart).
-  double? _calculateBill(int consumption, String consumerType) {
-    final tiers = RateTiers.of(_cachedRates, consumerType);
-    return tiers == null ? null : waterCharge(consumption, tiers);
-  }
-
   Future<void> _printReceipt(Map<String, dynamic> consumer, dynamic reading) async {
     if (!_btConnected) {
       _showPrinterDialog(consumer, reading);
@@ -961,56 +949,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (_) {}
 
     try {
-      final now = DateTime.now();
-      final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-
-      List<int> bytes = [];
-      // ESC @ reset, then normal weight: ESC ! 0 = normal, 16 = double height.
-      // (2.5.4 - 2.6.1 printed in bold for weak paper: ESC E 1 and ESC ! 8 / 24.)
-      bytes += [27, 64];
-      bytes += [27, 97, 1];
-      bytes += [27, 33, 16];
-      bytes += 'LOBOC MUNICIPAL\n'.codeUnits;
-      bytes += 'WATERWORKS\n'.codeUnits;
-      bytes += [27, 33, 0];
-      bytes += 'Meter Reading Receipt\n'.codeUnits;
-      bytes += [27, 97, 0];
-      bytes += '--------------------------------\n'.codeUnits;
-      bytes += '${_leftRight('Date:', dateStr)}\n'.codeUnits;
-      bytes += '${_leftRight('Name:', consumer['name'] ?? '')}\n'.codeUnits;
-      bytes += '${_leftRight('Account:', consumer['account_code'] ?? '')}\n'.codeUnits;
-      bytes += '--------------------------------\n'.codeUnits;
-      if (consumer['last_reading'] != null) {
-        bytes += '${_leftRight('Prev Reading:', '${consumer['last_reading']}')}\n'.codeUnits;
-        bytes += '${_leftRight('Prev Date:', '${consumer['last_reading_date']}')}\n'.codeUnits;
-      }
-      bytes += '${_leftRight('New Reading:', '$reading')}\n'.codeUnits;
-      bytes += '${_leftRight('Reading Date:', _readingDate)}\n'.codeUnits;
-      if (consumer['last_reading'] != null) {
-        final prev = int.tryParse('${consumer['last_reading']}') ?? 0;
-        final curr = int.tryParse('$reading') ?? 0;
-        final usage = curr - prev;
-        final consumerType = '${consumer['consumer_type'] ?? 'Residential'}';
-        final water = _calculateBill(usage, consumerType);
-        final pastDue = consumer['balance'] == null ? null : double.tryParse('${consumer['balance']}');
-        bytes += '--------------------------------\n'.codeUnits;
-        bytes += '${_leftRight('Usage (cu.m.):', '$usage')}\n'.codeUnits;
-        bytes += '${_leftRight('Type:', consumerType)}\n'.codeUnits;
-        if (water != null) {
-          bytes += '${_leftRight('Water Charge:', 'P ${money(water)}')}\n'.codeUnits;
-          if (pastDue != null) bytes += '${_leftRight('Past Due:', 'P ${money(pastDue)}')}\n'.codeUnits;
-          bytes += '--------------------------------\n'.codeUnits;
-          bytes += [27, 33, 16];
-          bytes += '${_leftRight('AMOUNT DUE:', 'P ${money(water + (pastDue ?? 0))}')}\n'.codeUnits;
-          bytes += [27, 33, 0];
-          final due = dueDateFor(_readingDate);
-          if (due != null) bytes += '${_leftRight('Due Date:', dateText(due))}\n'.codeUnits;
-        }
-      }
-      bytes += '--------------------------------\n'.codeUnits;
-      bytes += [27, 97, 1];
-      bytes += 'Thank you!\n'.codeUnits;
-      bytes += '\n\n\n'.codeUnits;
+      final bytes = receiptBytes(
+        consumer: consumer, reading: reading, readingDate: _readingDate,
+        rates: _cachedRates, printedAt: DateTime.now(), readerName: _userName,
+      );
 
       final result = await PrintBluetoothThermal.writeBytes(bytes);
       if (result && mounted) {
@@ -1158,7 +1100,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           const SizedBox(width: 14),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_readingDate, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: fbDarkText)),
+            Text(isoDateText(_readingDate), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: fbDarkText)),
             const SizedBox(height: 2),
             Text('${_store.waiting} pending readings', style: const TextStyle(color: fbSecondaryText, fontSize: 14)),
           ])),
@@ -1235,7 +1177,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 child: Text('$readCount / ${_consumers.length} read', style: const TextStyle(color: fbBlue, fontSize: 13, fontWeight: FontWeight.w600)),
               ),
               const SizedBox(width: 8),
-              Text(_readingDate, style: const TextStyle(color: fbSecondaryText, fontSize: 13)),
+              Text(isoDateText(_readingDate), style: const TextStyle(color: fbSecondaryText, fontSize: 13)),
             ]),
           ])),
           if (_store.waiting > 0)
@@ -1305,7 +1247,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     Text(c['account_code'], style: const TextStyle(color: fbSecondaryText, fontSize: 13)),
                     if (c['last_reading'] != null)
                       Padding(padding: const EdgeInsets.only(top: 4),
-                        child: Text('Last: ${c['last_reading']}  |  ${c['last_reading_date']}',
+                        child: Text('Last: ${c['last_reading']}  |  ${isoDateText(c['last_reading_date'])}',
                           style: const TextStyle(color: fbSecondaryText, fontSize: 12)),
                       ),
                     Padding(padding: const EdgeInsets.only(top: 4),
@@ -1429,7 +1371,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         children: grouped.entries.map((dateGroup) {
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: Text(dateGroup.key, style: const TextStyle(fontWeight: FontWeight.bold, color: fbSecondaryText, fontSize: 14))),
+              child: Text(isoDateText(dateGroup.key), style: const TextStyle(fontWeight: FontWeight.bold, color: fbSecondaryText, fontSize: 14))),
             ...dateGroup.value.map((entry) {
               final parts = entry.key.split('_');
               final consumerId = parts[0];
@@ -1499,7 +1441,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // Settings sections - Facebook menu style
       _buildSettingsSection('Reading Date', [
         _buildSettingsTile(
-          Icons.calendar_today, 'Current Date', _readingDate,
+          Icons.calendar_today, 'Current Date', isoDateText(_readingDate),
           trailing: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(8)),

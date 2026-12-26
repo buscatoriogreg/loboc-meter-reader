@@ -56,6 +56,17 @@ DateTime? dueDateFor(String readingDate) {
 /// 2027-01-20 -> "Jan 20, 2027"
 String dateText(DateTime d) => '${_months[d.month - 1]} ${d.day}, ${d.year}';
 
+/// "2027-01-20" -> "Jan 20, 2027"; anything that isn't a date is shown as it is.
+String isoDateText(dynamic date) {
+  final text = '${date ?? ''}';
+  final d = DateTime.tryParse(text);
+  return d == null ? text : dateText(d);
+}
+
+/// 17:05 -> "5:05 PM"
+String timeText(DateTime d) =>
+    '${d.hour % 12 == 0 ? 12 : d.hour % 12}:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'AM' : 'PM'}';
+
 /// 1234.5 -> "1,234.50"
 String money(num v) {
   final neg = v < 0;
