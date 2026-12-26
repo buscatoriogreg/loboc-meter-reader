@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'theme.dart';
 
 /// Six-box one-time-code input.
 ///
@@ -15,7 +16,8 @@ class OtpBoxes extends StatefulWidget {
   /// Shows red borders while the field is empty (e.g. right after a wrong code).
   final bool error;
   final bool autofocus;
-  final Color accent;
+  /// Default: the app's blue.
+  final Color? accent;
 
   const OtpBoxes({
     super.key,
@@ -25,7 +27,7 @@ class OtpBoxes extends StatefulWidget {
     this.enabled = true,
     this.error = false,
     this.autofocus = false,
-    this.accent = const Color(0xFF1877F2),
+    this.accent,
   });
 
   @override
@@ -90,8 +92,9 @@ class _OtpBoxesState extends State<OtpBoxes> {
     final focused = _focus.hasFocus && widget.enabled;
     final active = text.length.clamp(0, widget.length - 1);
     final showError = widget.error && text.isEmpty;
-    const red = Color(0xFFDC2626);
-    const divider = Color(0xFFCED0D4);
+    final accent = widget.accent ?? colors.blue;
+    final red = colors.red;
+    final divider = colors.divider;
 
     final boxes = Row(
       children: List.generate(widget.length, (i) {
@@ -100,8 +103,8 @@ class _OtpBoxesState extends State<OtpBoxes> {
         final borderColor = showError
             ? red
             : isActive
-                ? widget.accent
-                : (digit.isNotEmpty ? widget.accent.withValues(alpha: 0.5) : divider);
+                ? accent
+                : (digit.isNotEmpty ? accent.withValues(alpha: 0.5) : divider);
         return Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -111,16 +114,16 @@ class _OtpBoxesState extends State<OtpBoxes> {
                 duration: const Duration(milliseconds: 150),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: colors.card,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: borderColor, width: isActive ? 2 : 1.5),
                   boxShadow: isActive
-                      ? [BoxShadow(color: (showError ? red : widget.accent).withValues(alpha: 0.25), blurRadius: 0, spreadRadius: 3)]
+                      ? [BoxShadow(color: (showError ? red : accent).withValues(alpha: 0.25), blurRadius: 0, spreadRadius: 3)]
                       : null,
                 ),
                 child: digit.isNotEmpty
-                    ? Text(digit, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: Color(0xFF1C1E21)))
-                    : (isActive ? Container(width: 2, height: 24, color: widget.accent) : null),
+                    ? Text(digit, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: colors.text))
+                    : (isActive ? Container(width: 2, height: 24, color: accent) : null),
               ),
             ),
           ),

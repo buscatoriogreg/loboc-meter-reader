@@ -14,23 +14,15 @@ import 'billing.dart';
 import 'consumer_card.dart';
 import 'reading_screen.dart';
 import 'receipt.dart';
+import 'theme.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.6.4';
-const int appBuildNumber = 16;
+const String appVersion = '2.6.5';
+const int appBuildNumber = 17;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
 const Map<String, String> appHeaders = {'X-App-Build': '$appBuildNumber'};
-
-// Facebook-style colors
-const Color fbBlue = Color(0xFF1877F2);
-const Color fbBg = Color(0xFFF0F2F5);
-const Color fbDarkText = Color(0xFF1C1E21);
-const Color fbSecondaryText = Color(0xFF65676B);
-const Color fbDivider = Color(0xFFCED0D4);
-const Color fbGreen = Color(0xFF42B72A);
-const Color fbLightBlue = Color(0xFFE7F3FF);
 
 /// Municipality of Loboc seal (assets/loboc-seal.png, built by branding/make_icons.py).
 class LobocSeal extends StatelessWidget {
@@ -49,6 +41,7 @@ class LobocSeal extends StatelessWidget {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await PendingSync.init(); // background upload of saved readings (Android WorkManager)
+  await DarkMode.load();
   runApp(const MeterReaderApp());
 }
 
@@ -57,73 +50,20 @@ class MeterReaderApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      navigatorKey: AppUpdater.navigatorKey,
-      scaffoldMessengerKey: AppUpdater.messengerKey,
-      title: 'Loboc Meter Reader',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: fbBg,
-        colorSchemeSeed: fbBlue,
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Colors.white,
-          foregroundColor: fbDarkText,
-          elevation: 0,
-          scrolledUnderElevation: 1,
-          shadowColor: Colors.black26,
-          systemOverlayStyle: SystemUiOverlayStyle(
-            statusBarColor: Colors.transparent,
-            statusBarIconBrightness: Brightness.dark,
-          ),
-        ),
-        cardTheme: CardThemeData(
-          elevation: 0,
-          color: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          margin: const EdgeInsets.symmetric(horizontal: 0, vertical: 0),
-        ),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            backgroundColor: fbBlue,
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            textStyle: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: fbBlue,
-            side: const BorderSide(color: fbDivider),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            textStyle: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ),
-        navigationBarTheme: NavigationBarThemeData(
-          backgroundColor: Colors.white,
-          elevation: 0,
-          indicatorColor: fbLightBlue,
-          labelTextStyle: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return const TextStyle(color: fbBlue, fontWeight: FontWeight.w600, fontSize: 12);
-            }
-            return const TextStyle(color: fbSecondaryText, fontSize: 12);
-          }),
-          iconTheme: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return const IconThemeData(color: fbBlue);
-            }
-            return const IconThemeData(color: fbSecondaryText);
-          }),
-        ),
-        dividerTheme: const DividerThemeData(color: fbDivider, thickness: 0.5, space: 0),
-        snackBarTheme: SnackBarThemeData(
-          backgroundColor: fbDarkText,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: DarkMode.on,
+      builder: (context, dark, _) => MaterialApp(
+        navigatorKey: AppUpdater.navigatorKey,
+        scaffoldMessengerKey: AppUpdater.messengerKey,
+        title: 'Loboc Meter Reader',
+        debugShowCheckedModeBanner: false,
+        theme: appTheme(dark: false),
+        darkTheme: appTheme(dark: true),
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        // Screens without an app bar (sign-in) need the right status bar icons too.
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(value: overlayStyle(dark), child: child!),
+        home: const AuthGate(),
       ),
-      home: const AuthGate(),
     );
   }
 }
@@ -190,7 +130,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (_checking) return const Scaffold(body: Center(child: CircularProgressIndicator(color: fbBlue)));
+    if (_checking) return Scaffold(body: Center(child: CircularProgressIndicator(color: colors.blue)));
     if (_loggedIn) return HomeScreen(onLogout: () => setState(() => _loggedIn = false));
     return LoginScreen(onLoginSuccess: () => setState(() => _loggedIn = true));
   }
@@ -360,7 +300,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: colors.card,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -370,8 +310,8 @@ class _LoginScreenState extends State<LoginScreen> {
               children: [
                 const LobocSeal(size: 104),
                 const SizedBox(height: 20),
-                const Text('Loboc Meter Reader',
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: fbDarkText),
+                Text('Loboc Meter Reader',
+                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: colors.text),
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -379,20 +319,20 @@ class _LoginScreenState extends State<LoginScreen> {
                       ? 'Sign in to your account'
                       : 'Enter the 6-digit code we sent by SMS to $_otpMobile',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: fbSecondaryText, fontSize: 16),
+                  style: TextStyle(color: colors.secondary, fontSize: 16),
                 ),
                 const SizedBox(height: 36),
 
                 if (_otpChallenge != null) ...[
-                  const Text('6-digit code',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: fbDarkText)),
+                  Text('6-digit code',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: colors.text)),
                   const SizedBox(height: 12),
                   OtpBoxes(
                     controller: _codeCtrl,
                     autofocus: true,
                     enabled: !_loading,
                     error: _error != null,
-                    accent: fbBlue,
+                    accent: colors.blue,
                     onCompleted: (_) { if (!_loading) _verify(); },
                   ),
                 ],
@@ -400,15 +340,15 @@ class _LoginScreenState extends State<LoginScreen> {
                 // Username or email field - Facebook style (the server accepts either)
                 Container(
                   decoration: BoxDecoration(
-                    border: Border.all(color: fbDivider, width: 1.5),
+                    border: Border.all(color: colors.divider, width: 1.5),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: TextField(
                     controller: _usernameCtrl,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       hintText: 'Username or email',
-                      hintStyle: TextStyle(color: fbSecondaryText),
-                      prefixIcon: Icon(Icons.person_outline, color: fbSecondaryText),
+                      hintStyle: TextStyle(color: colors.secondary),
+                      prefixIcon: Icon(Icons.person_outline, color: colors.secondary),
                       border: InputBorder.none,
                       contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
                     ),
@@ -424,7 +364,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 // Password field
                 Container(
                   decoration: BoxDecoration(
-                    border: Border.all(color: fbDivider, width: 1.5),
+                    border: Border.all(color: colors.divider, width: 1.5),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: TextField(
@@ -432,10 +372,10 @@ class _LoginScreenState extends State<LoginScreen> {
                     obscureText: _obscure,
                     decoration: InputDecoration(
                       hintText: 'Password',
-                      hintStyle: const TextStyle(color: fbSecondaryText),
-                      prefixIcon: const Icon(Icons.lock_outline, color: fbSecondaryText),
+                      hintStyle: TextStyle(color: colors.secondary),
+                      prefixIcon: Icon(Icons.lock_outline, color: colors.secondary),
                       suffixIcon: IconButton(
-                        icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility, color: fbSecondaryText),
+                        icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility, color: colors.secondary),
                         onPressed: () => setState(() => _obscure = !_obscure),
                       ),
                       border: InputBorder.none,
@@ -453,13 +393,13 @@ class _LoginScreenState extends State<LoginScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: fbLightBlue,
+                      color: colors.lightBlue,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(children: [
-                      const Icon(Icons.info_outline, color: fbBlue, size: 20),
+                      Icon(Icons.info_outline, color: colors.blue, size: 20),
                       const SizedBox(width: 8),
-                      Expanded(child: Text(_info!, style: const TextStyle(color: fbDarkText, fontSize: 14))),
+                      Expanded(child: Text(_info!, style: TextStyle(color: colors.text, fontSize: 14))),
                     ]),
                   ),
                 ],
@@ -470,14 +410,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFDE8E8),
+                      color: colors.redBg,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFFCA5A5)),
+                      border: Border.all(color: colors.red.withValues(alpha: 0.4)),
                     ),
                     child: Row(children: [
-                      const Icon(Icons.error_outline, color: Color(0xFFDC2626), size: 20),
+                      Icon(Icons.error_outline, color: colors.red, size: 20),
                       const SizedBox(width: 8),
-                      Expanded(child: Text(_error!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 14))),
+                      Expanded(child: Text(_error!, style: TextStyle(color: colors.red, fontSize: 14))),
                     ]),
                   ),
                 ],
@@ -490,9 +430,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: FilledButton(
                     onPressed: _loading ? null : (_otpChallenge == null ? _login : _verify),
                     style: FilledButton.styleFrom(
-                      backgroundColor: fbBlue,
+                      backgroundColor: colors.blue,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      disabledBackgroundColor: fbBlue.withValues(alpha: 0.5),
+                      disabledBackgroundColor: colors.blue.withValues(alpha: 0.5),
                     ),
                     child: _loading
                         ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
@@ -507,7 +447,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     children: [
                       TextButton(
                         onPressed: _loading ? null : () => _backToLogin(),
-                        child: const Text('Back', style: TextStyle(color: fbSecondaryText)),
+                        child: Text('Back', style: TextStyle(color: colors.secondary)),
                       ),
                       TextButton(
                         onPressed: (_loading || _resendIn > 0) ? null : _resend,
@@ -518,9 +458,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 ],
                 const SizedBox(height: 40),
                 // Footer
-                const Divider(color: fbDivider),
+                Divider(color: colors.divider),
                 const SizedBox(height: 16),
-                Text('Loboc Municipal Waterworks', style: TextStyle(color: Colors.grey[500], fontSize: 13)),
+                Text('Loboc Municipal Waterworks', style: TextStyle(color: colors.secondary, fontSize: 13)),
               ],
             ),
           ),
@@ -948,23 +888,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         content: SizedBox(width: double.maxFinite, child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (_btDevices.isEmpty)
             Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-              Icon(Icons.bluetooth_disabled, size: 40, color: Colors.grey[400]),
+              Icon(Icons.bluetooth_disabled, size: 40, color: colors.faint),
               const SizedBox(height: 12),
-              const Text('No paired Bluetooth devices found.\nPlease pair your RPP02N in Settings first.', textAlign: TextAlign.center, style: TextStyle(color: fbSecondaryText)),
+              Text('No paired Bluetooth devices found.\nPlease pair your RPP02N in Settings first.', textAlign: TextAlign.center, style: TextStyle(color: colors.secondary)),
             ]))
           else
             ...(_btDevices.map((d) => Container(
               margin: const EdgeInsets.only(bottom: 8),
-              decoration: BoxDecoration(border: Border.all(color: fbDivider), borderRadius: BorderRadius.circular(10)),
+              decoration: BoxDecoration(border: Border.all(color: colors.divider), borderRadius: BorderRadius.circular(10)),
               child: ListTile(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 leading: Container(
                   padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(8)),
-                  child: const Icon(Icons.print, color: fbBlue, size: 20),
+                  decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(8)),
+                  child: Icon(Icons.print, color: colors.blue, size: 20),
                 ),
                 title: Text(d.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text(d.macAdress, style: const TextStyle(color: fbSecondaryText, fontSize: 12)),
+                subtitle: Text(d.macAdress, style: TextStyle(color: colors.secondary, fontSize: 12)),
                 onTap: () async {
                   Navigator.pop(ctx);
                   await _connectPrinter(d);
@@ -974,8 +914,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ))),
         ])),
         actions: [
-          TextButton(onPressed: () { _scanBtDevices(); setDialogState(() {}); }, child: const Text('Refresh', style: TextStyle(color: fbBlue))),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: fbSecondaryText))),
+          TextButton(onPressed: () { _scanBtDevices(); setDialogState(() {}); }, child: Text('Refresh', style: TextStyle(color: colors.blue))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: colors.secondary))),
         ],
       );
     }));
@@ -997,10 +937,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         title: Row(children: [
           const LobocSeal(size: 34),
           const SizedBox(width: 10),
-          const Text('Meter Reader', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: fbDarkText)),
+          Text('Meter Reader', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: colors.text)),
         ]),
         leading: _selectedBarangay != null && _currentTab == 0
-            ? IconButton(icon: const Icon(Icons.arrow_back, color: fbDarkText),
+            ? IconButton(icon: Icon(Icons.arrow_back, color: colors.text),
                 onPressed: () => setState(() { _selectedBarangay = null; _consumers = []; _searchCtrl.clear(); }))
             : null,
         actions: [
@@ -1008,27 +948,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Padding(padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Center(child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(12)),
-                child: Text(_syncStatus, style: const TextStyle(fontSize: 12, color: fbBlue, fontWeight: FontWeight.w600)),
+                decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(12)),
+                child: Text(_syncStatus, style: TextStyle(fontSize: 12, color: colors.blue, fontWeight: FontWeight.w600)),
               ))),
           if (_store.waiting > 0)
             Padding(padding: const EdgeInsets.only(right: 4),
               child: Badge(
                 label: Text('${_store.waiting}'),
                 backgroundColor: const Color(0xFFFA383E),
-                child: IconButton(icon: const Icon(Icons.sync, color: fbBlue), onPressed: _syncPending, tooltip: 'Sync now'),
+                child: IconButton(icon: Icon(Icons.sync, color: colors.blue), onPressed: _syncPending, tooltip: 'Sync now'),
               )),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(0.5),
-          child: Container(height: 0.5, color: fbDivider),
+          child: Container(height: 0.5, color: colors.divider),
         ),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator(color: fbBlue))
+          ? Center(child: CircularProgressIndicator(color: colors.blue))
           : _buildBody(),
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(height: 0.5, color: fbDivider),
+        Container(height: 0.5, color: colors.divider),
         NavigationBar(
           height: 65,
           selectedIndex: _currentTab,
@@ -1065,18 +1005,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // Facebook-style story/header section
       Container(
         width: double.infinity, padding: const EdgeInsets.all(16),
-        color: Colors.white,
+        color: colors.card,
         child: Row(children: [
           Container(
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(12)),
-            child: const Icon(Icons.calendar_today, size: 24, color: fbBlue),
+            decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(12)),
+            child: Icon(Icons.calendar_today, size: 24, color: colors.blue),
           ),
           const SizedBox(width: 14),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(isoDateText(_readingDate), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: fbDarkText)),
+            Text(isoDateText(_readingDate), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: colors.text)),
             const SizedBox(height: 2),
-            Text('${_store.waiting} pending readings', style: const TextStyle(color: fbSecondaryText, fontSize: 14)),
+            Text('${_store.waiting} pending readings', style: TextStyle(color: colors.secondary, fontSize: 14)),
           ])),
           if (_store.waiting > 0)
             Container(
@@ -1091,8 +1031,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       Container(
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-        color: Colors.white,
-        child: const Text('Select Barangay', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: fbDarkText)),
+        color: colors.card,
+        child: Text('Select Barangay', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: colors.text)),
       ),
       const SizedBox(height: 1),
       Expanded(
@@ -1103,20 +1043,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             final b = _barangays[index];
             final cached = _cachedConsumers[b['id'].toString()];
             return Container(
-              color: Colors.white,
+              color: colors.card,
               child: Column(children: [
                 ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   leading: Container(
                     width: 44, height: 44,
-                    decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(12)),
-                    child: const Icon(Icons.location_on, color: fbBlue, size: 22),
+                    decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(12)),
+                    child: Icon(Icons.location_on, color: colors.blue, size: 22),
                   ),
-                  title: Text(b['name'], style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: fbDarkText)),
+                  title: Text(b['name'], style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: colors.text)),
                   subtitle: cached != null
-                      ? Text('${cached.length} consumers', style: const TextStyle(color: fbSecondaryText, fontSize: 13))
+                      ? Text('${cached.length} consumers', style: TextStyle(color: colors.secondary, fontSize: 13))
                       : null,
-                  trailing: const Icon(Icons.chevron_right, color: fbSecondaryText),
+                  trailing: Icon(Icons.chevron_right, color: colors.secondary),
                   onTap: () => _loadConsumers(b),
                 ),
                 if (index < _barangays.length - 1)
@@ -1139,19 +1079,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // Header
       Container(
         padding: const EdgeInsets.all(16),
-        color: Colors.white,
+        color: colors.card,
         child: Row(children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_selectedBarangay?['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: fbDarkText)),
+            Text(_selectedBarangay?['name'] ?? '', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: colors.text)),
             const SizedBox(height: 4),
             Row(children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(10)),
-                child: Text('$readCount / ${_consumers.length} read', style: const TextStyle(color: fbBlue, fontSize: 13, fontWeight: FontWeight.w600)),
+                decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(10)),
+                child: Text('$readCount / ${_consumers.length} read', style: TextStyle(color: colors.blue, fontSize: 13, fontWeight: FontWeight.w600)),
               ),
               const SizedBox(width: 8),
-              Text(isoDateText(_readingDate), style: const TextStyle(color: fbSecondaryText, fontSize: 13)),
+              Text(isoDateText(_readingDate), style: TextStyle(color: colors.secondary, fontSize: 13)),
             ]),
           ])),
           if (_store.waiting > 0)
@@ -1160,16 +1100,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
       // Facebook-style search bar
       Container(
-        color: Colors.white,
+        color: colors.card,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: Container(
-          decoration: BoxDecoration(color: fbBg, borderRadius: BorderRadius.circular(20)),
+          decoration: BoxDecoration(color: colors.bg, borderRadius: BorderRadius.circular(20)),
           child: TextField(
             controller: _searchCtrl,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: 'Search consumers...',
-              hintStyle: TextStyle(color: fbSecondaryText),
-              prefixIcon: Icon(Icons.search, color: fbSecondaryText),
+              hintStyle: TextStyle(color: colors.secondary),
+              prefixIcon: Icon(Icons.search, color: colors.secondary),
               border: InputBorder.none,
               contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             ),
@@ -1222,13 +1162,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
         Container(
           padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: fbBg, shape: BoxShape.circle),
-          child: Icon(Icons.check_circle_outline, size: 56, color: Colors.grey[400]),
+          decoration: BoxDecoration(color: colors.bg, shape: BoxShape.circle),
+          child: Icon(Icons.check_circle_outline, size: 56, color: colors.faint),
         ),
         const SizedBox(height: 16),
-        const Text('No pending readings', style: TextStyle(color: fbSecondaryText, fontSize: 17, fontWeight: FontWeight.w600)),
+        Text('No pending readings', style: TextStyle(color: colors.secondary, fontSize: 17, fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
-        const Text('All readings have been synced', style: TextStyle(color: fbSecondaryText, fontSize: 14)),
+        Text('All readings have been synced', style: TextStyle(color: colors.secondary, fontSize: 14)),
       ]));
     }
     // null = a reading that was sent and is to be removed.
@@ -1242,17 +1182,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Column(children: [
       Container(
         padding: const EdgeInsets.all(16),
-        color: Colors.white,
+        color: colors.card,
         child: Row(children: [
           Container(
             padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: const Color(0xFFFFF3E0), borderRadius: BorderRadius.circular(12)),
-            child: const Icon(Icons.pending_actions, color: Color(0xFFE65100), size: 24),
+            decoration: BoxDecoration(color: colors.amberBg, borderRadius: BorderRadius.circular(12)),
+            child: Icon(Icons.pending_actions, color: colors.amber, size: 24),
           ),
           const SizedBox(width: 14),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${entries.length} pending readings', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: fbDarkText)),
-            const Text('Tap sync to upload', style: TextStyle(color: fbSecondaryText, fontSize: 14)),
+            Text('${entries.length} pending readings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: colors.text)),
+            Text('Tap sync to upload', style: TextStyle(color: colors.secondary, fontSize: 14)),
           ])),
           FilledButton.icon(onPressed: _syncPending, icon: const Icon(Icons.sync, size: 18), label: const Text('Sync')),
         ]),
@@ -1262,7 +1202,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         children: grouped.entries.map((dateGroup) {
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: Text(isoDateText(dateGroup.key), style: const TextStyle(fontWeight: FontWeight.bold, color: fbSecondaryText, fontSize: 14))),
+              child: Text(isoDateText(dateGroup.key), style: TextStyle(fontWeight: FontWeight.bold, color: colors.secondary, fontSize: 14))),
             ...dateGroup.value.map((entry) {
               final parts = entry.key.split('_');
               final consumerId = parts[0];
@@ -1270,20 +1210,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               final removal = entry.value == null;
               return Container(
                 margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                decoration: BoxDecoration(color: colors.card, borderRadius: BorderRadius.circular(12)),
                 child: ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                   leading: Container(
                     width: 40, height: 40,
-                    decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(10)),
-                    child: Icon(removal ? Icons.delete_outline : Icons.speed, color: removal ? const Color(0xFFD93025) : fbBlue, size: 20),
+                    decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(10)),
+                    child: Icon(removal ? Icons.delete_outline : Icons.speed, color: removal ? colors.red : colors.blue, size: 20),
                   ),
-                  title: Text(consumerName, style: const TextStyle(fontWeight: FontWeight.w600, color: fbDarkText)),
+                  title: Text(consumerName, style: TextStyle(fontWeight: FontWeight.w600, color: colors.text)),
                   trailing: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(16)),
+                    decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(16)),
                     child: Text(removal ? 'To be removed' : '${entry.value}',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: removal ? 13 : 16, color: removal ? const Color(0xFFD93025) : fbBlue)),
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: removal ? 13 : 16, color: removal ? colors.red : colors.blue)),
                   ),
                 ),
               );
@@ -1299,24 +1239,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // User profile card - Facebook style
       Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: colors.card, borderRadius: BorderRadius.circular(12)),
         child: Row(children: [
           Container(
             width: 52, height: 52,
             decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [fbBlue, Color(0xFF42B4E6)]),
+              gradient: LinearGradient(colors: [colors.blue, Color(0xFF42B4E6)]),
               borderRadius: BorderRadius.circular(26),
             ),
             child: Center(child: Text((_userName ?? 'U')[0].toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold))),
           ),
           const SizedBox(width: 14),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_userName ?? 'User', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: fbDarkText)),
+            Text(_userName ?? 'User', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: colors.text)),
             const SizedBox(height: 2),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(8)),
-              child: Text(_userRole ?? '', style: const TextStyle(color: fbBlue, fontSize: 13, fontWeight: FontWeight.w600)),
+              decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(8)),
+              child: Text(_userRole ?? '', style: TextStyle(color: colors.blue, fontSize: 13, fontWeight: FontWeight.w600)),
             ),
           ])),
           TextButton.icon(
@@ -1335,13 +1275,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           Icons.calendar_today, 'Current Date', isoDateText(_readingDate),
           trailing: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(8)),
-            child: const Text('Change', style: TextStyle(color: fbBlue, fontWeight: FontWeight.w600, fontSize: 13)),
+            decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(8)),
+            child: Text('Change', style: TextStyle(color: colors.blue, fontWeight: FontWeight.w600, fontSize: 13)),
           ),
           onTap: () async {
             final date = await showDatePicker(context: context, initialDate: DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime.now().add(const Duration(days: 30)));
             if (date != null) setState(() => _readingDate = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}');
           },
+        ),
+      ]),
+      const SizedBox(height: 12),
+
+      _buildSettingsSection('Display', [
+        ValueListenableBuilder<bool>(
+          valueListenable: DarkMode.on,
+          builder: (context, dark, _) => _buildSettingsTile(
+            dark ? Icons.dark_mode : Icons.light_mode, 'Dark mode', '',
+            trailing: Switch(value: dark, onChanged: DarkMode.set),
+            onTap: () => DarkMode.set(!dark),
+          ),
         ),
       ]),
       const SizedBox(height: 12),
@@ -1355,7 +1307,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           trailing: _bgUnrestricted == null
               ? null
               : _bgUnrestricted!
-                  ? const Text('Allowed', style: TextStyle(fontWeight: FontWeight.w600, color: fbGreen))
+                  ? Text('Allowed', style: TextStyle(fontWeight: FontWeight.w600, color: colors.green))
                   : TextButton(onPressed: _allowBackground, child: const Text('Allow')),
         ),
         Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -1373,24 +1325,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFFF0FFF0),
+              color: colors.greenBg,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: fbGreen.withValues(alpha: 0.3)),
+              border: Border.all(color: colors.green.withValues(alpha: 0.3)),
             ),
             child: Row(children: [
               Container(
                 padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
-                child: const Icon(Icons.print, color: fbGreen, size: 20),
+                decoration: BoxDecoration(color: colors.card, borderRadius: BorderRadius.circular(8)),
+                child: Icon(Icons.print, color: colors.green, size: 20),
               ),
               const SizedBox(width: 12),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(_selectedDevice!.name, style: const TextStyle(fontWeight: FontWeight.w600, color: fbDarkText)),
-                const Text('Connected', style: TextStyle(color: fbGreen, fontSize: 13, fontWeight: FontWeight.w600)),
+                Text(_selectedDevice!.name, style: TextStyle(fontWeight: FontWeight.w600, color: colors.text)),
+                Text('Connected', style: TextStyle(color: colors.green, fontSize: 13, fontWeight: FontWeight.w600)),
               ])),
               TextButton(
                 onPressed: _disconnectPrinter,
-                child: const Text('Disconnect', style: TextStyle(color: fbSecondaryText)),
+                child: Text('Disconnect', style: TextStyle(color: colors.secondary)),
               ),
             ]),
           )
@@ -1406,30 +1358,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     content: SizedBox(width: double.maxFinite, child: Column(mainAxisSize: MainAxisSize.min, children: [
                       if (_btDevices.isEmpty)
                         Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-                          Icon(Icons.bluetooth_disabled, size: 40, color: Colors.grey[400]),
+                          Icon(Icons.bluetooth_disabled, size: 40, color: colors.faint),
                           const SizedBox(height: 12),
-                          const Text('No paired devices.\nPair your RPP02N in phone Settings first.', textAlign: TextAlign.center, style: TextStyle(color: fbSecondaryText)),
+                          Text('No paired devices.\nPair your RPP02N in phone Settings first.', textAlign: TextAlign.center, style: TextStyle(color: colors.secondary)),
                         ]))
                       else
                         ...(_btDevices.map((d) => Container(
                           margin: const EdgeInsets.only(bottom: 8),
-                          decoration: BoxDecoration(border: Border.all(color: fbDivider), borderRadius: BorderRadius.circular(10)),
+                          decoration: BoxDecoration(border: Border.all(color: colors.divider), borderRadius: BorderRadius.circular(10)),
                           child: ListTile(
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                             leading: Container(
                               padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(8)),
-                              child: const Icon(Icons.bluetooth, color: fbBlue, size: 20),
+                              decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(8)),
+                              child: Icon(Icons.bluetooth, color: colors.blue, size: 20),
                             ),
                             title: Text(d.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                            subtitle: Text(d.macAdress, style: const TextStyle(color: fbSecondaryText, fontSize: 12)),
+                            subtitle: Text(d.macAdress, style: TextStyle(color: colors.secondary, fontSize: 12)),
                             onTap: () { Navigator.pop(ctx); _connectPrinter(d); },
                           ),
                         ))),
                     ])),
                     actions: [
-                      TextButton(onPressed: () { _scanBtDevices(); setDialogState(() {}); }, child: const Text('Refresh', style: TextStyle(color: fbBlue))),
-                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: fbSecondaryText))),
+                      TextButton(onPressed: () { _scanBtDevices(); setDialogState(() {}); }, child: Text('Refresh', style: TextStyle(color: colors.blue))),
+                      TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel', style: TextStyle(color: colors.secondary))),
                     ],
                   );
                 }));
@@ -1456,13 +1408,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildSettingsSection(String title, List<Widget> children, {String? subtitle}) {
     return Container(
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: colors.card, borderRadius: BorderRadius.circular(12)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-          child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: fbDarkText))),
+          child: Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: colors.text))),
         if (subtitle != null)
           Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-            child: Text(subtitle, style: const TextStyle(color: fbSecondaryText, fontSize: 13))),
+            child: Text(subtitle, style: TextStyle(color: colors.secondary, fontSize: 13))),
         const SizedBox(height: 4),
         ...children,
       ]),
@@ -1474,11 +1426,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       dense: true,
       leading: Container(
         padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(color: fbBg, borderRadius: BorderRadius.circular(8)),
-        child: Icon(icon, size: 20, color: fbSecondaryText),
+        decoration: BoxDecoration(color: colors.bg, borderRadius: BorderRadius.circular(8)),
+        child: Icon(icon, size: 20, color: colors.secondary),
       ),
-      title: Text(label, style: const TextStyle(fontSize: 15, color: fbDarkText)),
-      trailing: trailing ?? (value.isNotEmpty ? Text(value, style: const TextStyle(fontWeight: FontWeight.w600, color: fbSecondaryText)) : null),
+      title: Text(label, style: TextStyle(fontSize: 15, color: colors.text)),
+      trailing: trailing ?? (value.isNotEmpty ? Text(value, style: TextStyle(fontWeight: FontWeight.w600, color: colors.secondary)) : null),
       onTap: onTap,
     );
   }

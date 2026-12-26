@@ -6,7 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'main.dart' show apiBase, appVersion, appBuildNumber, appHeaders, fbBlue, fbBg, fbLightBlue, fbSecondaryText;
+import 'main.dart' show apiBase, appVersion, appBuildNumber, appHeaders;
+import 'theme.dart';
 
 /// Self-update. GET /app/version returns build_number (newest) and min_build
 /// (oldest still allowed). Below min_build the dialog cannot be dismissed, and
@@ -138,8 +139,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
         title: Row(children: [
           Container(
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: fbLightBlue, borderRadius: BorderRadius.circular(10)),
-            child: Icon(widget.required ? Icons.system_security_update_warning : Icons.system_update, color: fbBlue, size: 24),
+            decoration: BoxDecoration(color: colors.lightBlue, borderRadius: BorderRadius.circular(10)),
+            child: Icon(widget.required ? Icons.system_security_update_warning : Icons.system_update, color: colors.blue, size: 24),
           ),
           const SizedBox(width: 12),
           Flexible(child: Text(widget.required ? 'Update Required' : 'Update Available',
@@ -150,32 +151,32 @@ class _UpdateDialogState extends State<UpdateDialog> {
               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
           if (widget.required) ...[
             const SizedBox(height: 8),
-            const Text('This version ($appVersion) can no longer sign in or sync readings. '
+            Text('This version ($appVersion) can no longer sign in or sync readings. '
                 'Readings saved on this phone are kept and will sync after the update.',
-                style: TextStyle(color: fbSecondaryText, fontSize: 14)),
+                style: TextStyle(color: colors.secondary, fontSize: 14)),
           ],
           if (widget.notes.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(widget.notes, style: const TextStyle(color: fbSecondaryText, fontSize: 14)),
+            Text(widget.notes, style: TextStyle(color: colors.secondary, fontSize: 14)),
           ],
           if (_downloading) ...[
             const SizedBox(height: 16),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(value: _progress > 0 ? _progress : null, color: fbBlue, backgroundColor: fbBg),
+              child: LinearProgressIndicator(value: _progress > 0 ? _progress : null, color: colors.blue, backgroundColor: colors.bg),
             ),
             const SizedBox(height: 8),
             Text(_progress > 0 ? '${(_progress * 100).toStringAsFixed(0)}% downloaded' : 'Starting download...',
-                style: const TextStyle(color: fbSecondaryText, fontSize: 13)),
+                style: TextStyle(color: colors.secondary, fontSize: 13)),
           ],
           if (_error != null) ...[
             const SizedBox(height: 12),
-            Text(_error!, style: TextStyle(color: Colors.red[700], fontSize: 13)),
+            Text(_error!, style: TextStyle(color: colors.red, fontSize: 13)),
           ],
         ]),
         actions: _downloading ? [] : [
           if (!widget.required)
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Later', style: TextStyle(color: fbSecondaryText))),
+            TextButton(onPressed: () => Navigator.pop(context), child: Text('Later', style: TextStyle(color: colors.secondary))),
           FilledButton.icon(
             onPressed: _download,
             icon: const Icon(Icons.download),

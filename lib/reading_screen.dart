@@ -1,14 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'billing.dart';
-
-const Color _blue = Color(0xFF1877F2);
-const Color _bg = Color(0xFFF0F2F5);
-const Color _dark = Color(0xFF1C1E21);
-const Color _grey = Color(0xFF65676B);
-const Color _lightBlue = Color(0xFFE7F3FF);
-const Color _red = Color(0xFFD93025);
-const Color _amber = Color(0xFFB06000);
+import 'theme.dart';
 
 /// One consumer, full screen: who it is, the previous reading, the new reading, and the bill
 /// it makes (consumption, water charge, past due, total) before anything is saved or printed.
@@ -98,7 +91,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
         title: const Text('Reading not saved'),
         content: Text('The reading ${_ctrl.text.trim().isEmpty ? '(empty)' : _ctrl.text.trim()} for ${_c['name']} is not saved.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Leave without saving', style: TextStyle(color: _red))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Leave without saving', style: TextStyle(color: colors.red))),
           FilledButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Stay')),
         ],
       ),
@@ -156,7 +149,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: _red),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.light.red),
             onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
         ],
       ),
@@ -182,7 +175,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
         }
       },
       child: Scaffold(
-        backgroundColor: _bg,
+        backgroundColor: colors.bg,
         appBar: AppBar(
           title: Text('${_index + 1} of ${widget.consumers.length}  ·  ${widget.barangayName}',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
@@ -201,13 +194,13 @@ class _ReadingScreenState extends State<ReadingScreen> {
             const SizedBox(height: 4),
             Align(child: TextButton.icon(
               onPressed: _busy ? null : _remove,
-              icon: const Icon(Icons.delete_outline, size: 18, color: _red),
-              label: const Text('Remove reading', style: TextStyle(color: _red)),
+              icon: Icon(Icons.delete_outline, size: 18, color: colors.red),
+              label: Text('Remove reading', style: TextStyle(color: colors.red)),
             )),
           ],
         ]),
         bottomNavigationBar: SafeArea(child: Container(
-          color: Colors.white,
+          color: colors.card,
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           child: Row(children: [
             Expanded(child: OutlinedButton.icon(
@@ -231,36 +224,36 @@ class _ReadingScreenState extends State<ReadingScreen> {
 
   Widget _card(String title, List<Widget> children) => Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: colors.card, borderRadius: BorderRadius.circular(12)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title.toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _grey, letterSpacing: 0.6)),
+          Text(title.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: colors.secondary, letterSpacing: 0.6)),
           const SizedBox(height: 10),
           ...children,
         ]),
       );
 
-  Widget _chip(String text, {Color bg = _lightBlue, Color fg = _blue}) => Container(
+  Widget _chip(String text, {Color? bg, Color? fg}) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
-        child: Text(text, style: TextStyle(color: fg, fontSize: 13, fontWeight: FontWeight.w600)),
+        decoration: BoxDecoration(color: bg ?? colors.lightBlue, borderRadius: BorderRadius.circular(12)),
+        child: Text(text, style: TextStyle(color: fg ?? colors.blue, fontSize: 13, fontWeight: FontWeight.w600)),
       );
 
   Widget _consumerCard() {
     final type = (_c['consumer_type'] ?? 'Residential').toString();
     final address = (_c['address'] ?? '').toString().trim();
     return _card('Consumer', [
-      Text('${_c['name']}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: _dark)),
+      Text('${_c['name']}', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: colors.text)),
       const SizedBox(height: 4),
-      Text('${_c['account_code']}', style: const TextStyle(fontSize: 17, color: _dark, fontWeight: FontWeight.w600, letterSpacing: 0.5)),
+      Text('${_c['account_code']}', style: TextStyle(fontSize: 17, color: colors.text, fontWeight: FontWeight.w600, letterSpacing: 0.5)),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 6, children: [
-        _chip(type, bg: type == 'Residential' ? _lightBlue : const Color(0xFFFFF3E0), fg: type == 'Residential' ? _blue : _amber),
-        _chip(widget.barangayName, bg: _bg, fg: _dark),
-        if (_saved.isNotEmpty) _chip('${widget.isSent(_id) ? 'Sent' : 'Saved'}: $_saved', bg: const Color(0xFFE6F4EA), fg: const Color(0xFF137333)),
+        _chip(type, bg: type == 'Residential' ? colors.lightBlue : colors.amberBg, fg: type == 'Residential' ? colors.blue : colors.amber),
+        _chip(widget.barangayName, bg: colors.bg, fg: colors.text),
+        if (_saved.isNotEmpty) _chip('${widget.isSent(_id) ? 'Sent' : 'Saved'}: $_saved', bg: colors.greenBg, fg: colors.greenText),
       ]),
       if (address.isNotEmpty) ...[
         const SizedBox(height: 8),
-        Text(address, style: const TextStyle(color: _grey, fontSize: 14)),
+        Text(address, style: TextStyle(color: colors.secondary, fontSize: 14)),
       ],
     ]);
   }
@@ -270,14 +263,14 @@ class _ReadingScreenState extends State<ReadingScreen> {
     return _card('Meter reading', [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Previous', style: TextStyle(color: _grey, fontSize: 14)),
-          Text(prev == null ? '—' : '$prev', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: _dark)),
-          Text(prev == null ? 'No reading yet' : isoDateText(_c['last_reading_date']), style: const TextStyle(color: _grey, fontSize: 13)),
+          Text('Previous', style: TextStyle(color: colors.secondary, fontSize: 14)),
+          Text(prev == null ? '—' : '$prev', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: colors.text)),
+          Text(prev == null ? 'No reading yet' : isoDateText(_c['last_reading_date']), style: TextStyle(color: colors.secondary, fontSize: 13)),
         ])),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Reading date', style: TextStyle(color: _grey, fontSize: 14)),
+          Text('Reading date', style: TextStyle(color: colors.secondary, fontSize: 14)),
           const SizedBox(height: 6),
-          Text(isoDateText(widget.readingDate), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: _dark)),
+          Text(isoDateText(widget.readingDate), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: colors.text)),
         ])),
       ]),
       const SizedBox(height: 14),
@@ -287,23 +280,23 @@ class _ReadingScreenState extends State<ReadingScreen> {
         keyboardType: TextInputType.number,
         inputFormatters: [FilteringTextInputFormatter.digitsOnly],
         textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: _dark, letterSpacing: 2),
+        style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: colors.text, letterSpacing: 2),
         decoration: InputDecoration(
           labelText: 'New reading',
           floatingLabelBehavior: FloatingLabelBehavior.always,
           filled: true,
-          fillColor: bill.error != null ? const Color(0xFFFFE8E8) : _lightBlue,
+          fillColor: bill.error != null ? colors.redBg : colors.lightBlue,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: bill.error != null ? _red : Colors.transparent, width: 1.5)),
+              borderSide: BorderSide(color: bill.error != null ? colors.red : Colors.transparent, width: 1.5)),
           focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: bill.error != null ? _red : _blue, width: 2)),
+              borderSide: BorderSide(color: bill.error != null ? colors.red : colors.blue, width: 2)),
         ),
         onChanged: (_) => setState(() {}),
       ),
-      if (bill.error != null) _banner(Icons.error_outline, bill.error!, _red, const Color(0xFFFFE8E8)),
-      if (bill.warning != null) _banner(Icons.warning_amber_rounded, bill.warning!, _amber, const Color(0xFFFFF3E0)),
-      if (bill.note != null) _banner(Icons.info_outline, bill.note!, _blue, _lightBlue),
+      if (bill.error != null) _banner(Icons.error_outline, bill.error!, colors.red, colors.redBg),
+      if (bill.warning != null) _banner(Icons.warning_amber_rounded, bill.warning!, colors.amber, colors.amberBg),
+      if (bill.note != null) _banner(Icons.info_outline, bill.note!, colors.blue, colors.lightBlue),
     ]);
   }
 
@@ -322,10 +315,10 @@ class _ReadingScreenState extends State<ReadingScreen> {
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: TextStyle(fontSize: strong ? 18 : 16, fontWeight: strong ? FontWeight.bold : FontWeight.w500, color: _dark)),
-            if (sub != null) Text(sub, style: const TextStyle(color: _grey, fontSize: 12.5)),
+            Text(label, style: TextStyle(fontSize: strong ? 18 : 16, fontWeight: strong ? FontWeight.bold : FontWeight.w500, color: colors.text)),
+            if (sub != null) Text(sub, style: TextStyle(color: colors.secondary, fontSize: 12.5)),
           ])),
-          Text(value, style: TextStyle(fontSize: strong ? 24 : 17, fontWeight: strong ? FontWeight.bold : FontWeight.w600, color: color ?? _dark)),
+          Text(value, style: TextStyle(fontSize: strong ? 24 : 17, fontWeight: strong ? FontWeight.bold : FontWeight.w600, color: color ?? colors.text)),
         ]),
       );
 
@@ -343,9 +336,9 @@ class _ReadingScreenState extends State<ReadingScreen> {
           sub: bill.breakdown == null ? '$type rate' : '$type: ${bill.breakdown}'),
       _line('Past due', bill.pastDue == null ? 'not downloaded' : 'P ${money(bill.pastDue!)}',
           sub: bill.pastDue == null ? 'Connect to the internet to get balances' : asOfText,
-          color: (bill.pastDue ?? 0) > 0 ? _red : null),
+          color: (bill.pastDue ?? 0) > 0 ? colors.red : null),
       const Divider(height: 18),
-      _line('Total amount due', bill.total == null ? '—' : 'P ${money(bill.total!)}', strong: true, color: _blue),
+      _line('Total amount due', bill.total == null ? '—' : 'P ${money(bill.total!)}', strong: true, color: colors.blue),
       if (dueDateFor(widget.readingDate) != null)
         _line('Due date', dateText(dueDateFor(widget.readingDate)!), sub: 'Pay on or before this date'),
     ]);
