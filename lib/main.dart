@@ -11,12 +11,13 @@ import 'otp_boxes.dart';
 import 'app_updater.dart';
 import 'background_sync.dart';
 import 'billing.dart';
+import 'consumer_card.dart';
 import 'reading_screen.dart';
 import 'receipt.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.6.3';
-const int appBuildNumber = 15;
+const String appVersion = '2.6.4';
+const int appBuildNumber = 16;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -547,7 +548,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _loading = false;
   String _syncStatus = '';
   String _readingDate = '';
-  final Map<int, TextEditingController> _readingControllers = {};
   final _searchCtrl = TextEditingController();
 
   /// Readings waiting to be sent, readings already sent, and removals waiting to be sent.
@@ -615,7 +615,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
     _autoDownloadTimer?.cancel();
-    for (var c in _readingControllers.values) c.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -727,33 +726,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (e) {
       _consumers = _cachedConsumers[barangay['id'].toString()] ?? [];
     }
-    _readingControllers.clear();
-    for (var c in _consumers) {
-      final key = '${c['id']}_$_readingDate';
-      final existing = _store[key];
-      _readingControllers[c['id']] = TextEditingController(text: existing?.toString() ?? '');
-    }
     setState(() => _loading = false);
   }
 
-  final Map<int, String?> _readingErrors = {};
-
-  void _saveReading(int consumerId, String value, dynamic lastReading) {
+  /// Save one reading, or with null take it back (the reading screen has checked it).
+  void _saveReading(int consumerId, int? reading) {
     final key = '${consumerId}_$_readingDate';
-    if (value.trim().isNotEmpty) {
-      final newVal = int.tryParse(value.trim());
-      if (newVal != null && lastReading != null) {
-        final prev = int.tryParse('$lastReading') ?? 0;
-        if (newVal < prev) {
-          // Not saved. A reading already sent stays: the reader may still be typing.
-          _readingErrors[consumerId] = 'Must be >= $prev';
-          _applyStore(PendingSync.discardUnsent(key));
-          setState(() {});
-          return;
-        }
-      }
-      _readingErrors.remove(consumerId);
-      final reading = newVal ?? value.trim();
+    if (reading != null) {
       _store = ReadingStore(
         pending: {..._store.pending, key: reading},
         uploaded: _store.uploaded,
@@ -761,7 +740,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       _applyStore(PendingSync.put(key, reading));
     } else {
-      _readingErrors.remove(consumerId);
       _store = ReadingStore(
         pending: {..._store.pending}..remove(key),
         uploaded: {..._store.uploaded}..remove(key),
@@ -819,10 +797,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Readings the office's records would not let go of: they are back on the list; say why.
   void _showKept(Map<String, String> kept) {
-    for (final key in kept.keys) {
-      final id = int.tryParse(key.split('_').first);
-      if (key == '${id}_$_readingDate') _readingControllers[id]?.text = '${_store[key] ?? ''}';
-    }
     showDialog(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Reading not removed'),
       content: SingleChildScrollView(child: Text(
@@ -1211,92 +1185,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           itemBuilder: (context, index) {
             final c = consumerBefore(filtered[index] as Map, _readingDate);
             final key = '${c['id']}_$_readingDate';
-            final hasReading = _store[key] != null;
-            final sent = hasReading && !_store.pending.containsKey(key);
-            final owed = double.tryParse('${c['balance'] ?? ''}');
-            return Container(
-              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: hasReading ? Border.all(color: fbBlue.withValues(alpha: 0.3), width: 1.5) : null,
-              ),
-              // Tap anywhere but the reading box / Print: full screen with the bill.
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () => _openReadingScreen(filtered, index),
-                child: Padding(padding: const EdgeInsets.all(12),
-                child: Row(children: [
-                  // Status indicator
-                  Container(
-                    width: 40, height: 40,
-                    decoration: BoxDecoration(
-                      color: hasReading ? fbBlue : fbBg,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Icon(
-                      sent ? Icons.cloud_done : hasReading ? Icons.check : Icons.speed,
-                      color: hasReading ? Colors.white : fbSecondaryText,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(flex: 3, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(c['name'], style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: fbDarkText)),
-                    const SizedBox(height: 2),
-                    Text(c['account_code'], style: const TextStyle(color: fbSecondaryText, fontSize: 13)),
-                    if (c['last_reading'] != null)
-                      Padding(padding: const EdgeInsets.only(top: 4),
-                        child: Text('Last: ${c['last_reading']}  |  ${isoDateText(c['last_reading_date'])}',
-                          style: const TextStyle(color: fbSecondaryText, fontSize: 12)),
-                      ),
-                    Padding(padding: const EdgeInsets.only(top: 4),
-                      child: Row(children: [
-                        if (owed != null && owed > 0) ...[
-                          Text('Owes P ${money(owed)}', style: const TextStyle(color: Color(0xFFD93025), fontSize: 12, fontWeight: FontWeight.w600)),
-                          const SizedBox(width: 10),
-                        ],
-                        const Text('Bill', style: TextStyle(color: fbBlue, fontSize: 12, fontWeight: FontWeight.w600)),
-                        const Icon(Icons.chevron_right, size: 16, color: fbBlue),
-                      ])),
-                  ])),
-                  const SizedBox(width: 8),
-                  Column(children: [
-                    SizedBox(width: 90, child: TextField(
-                      controller: _readingControllers[c['id']],
-                      decoration: InputDecoration(
-                        hintText: 'Reading',
-                        hintStyle: const TextStyle(color: fbSecondaryText, fontSize: 14),
-                        filled: true,
-                        fillColor: _readingErrors.containsKey(c['id']) ? const Color(0xFFFFE8E8) : (hasReading ? fbLightBlue : fbBg),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10),
-                          borderSide: _readingErrors.containsKey(c['id']) ? const BorderSide(color: Color(0xFFFA383E), width: 1.5) : BorderSide.none),
-                        isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                        suffixIcon: hasReading ? const Icon(Icons.check_circle, color: fbBlue, size: 18) : null,
-                      ),
-                      keyboardType: TextInputType.number, textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: fbDarkText),
-                      onChanged: (v) => _saveReading(c['id'], v, c['last_reading']),
-                    )),
-                    if (_readingErrors.containsKey(c['id']))
-                      Padding(padding: const EdgeInsets.only(top: 2),
-                        child: Text(_readingErrors[c['id']]!, style: const TextStyle(color: Color(0xFFFA383E), fontSize: 10, fontWeight: FontWeight.w600))),
-                    if (hasReading)
-                      Padding(padding: const EdgeInsets.only(top: 6),
-                        child: SizedBox(width: 90, height: 30,
-                          child: TextButton.icon(
-                            onPressed: () => _printReceipt(c, _store[key]),
-                            icon: const Icon(Icons.print, size: 14),
-                            label: const Text('Print', style: TextStyle(fontSize: 12)),
-                            style: TextButton.styleFrom(
-                              foregroundColor: fbBlue,
-                              padding: EdgeInsets.zero,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              backgroundColor: fbLightBlue,
-                            ),
-                          ))),
-                  ]),
-                ]))),
+            final reading = _store[key];
+            return ConsumerCard(
+              consumer: c,
+              reading: reading,
+              sent: reading != null && !_store.pending.containsKey(key),
+              onTap: () => _openReadingScreen(filtered, index),
+              onPrint: () => _printReceipt(c, reading),
             );
           },
         ),
@@ -1316,11 +1211,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       rates: _cachedRates,
       savedReading: (id) => _store['${id}_$_readingDate'],
       isSent: (id) => !_store.pending.containsKey('${id}_$_readingDate') && _store.uploaded.containsKey('${id}_$_readingDate'),
-      onSave: (c, reading) async {
-        final text = reading?.toString() ?? '';
-        _readingControllers[c['id']]?.text = text;
-        _saveReading(c['id'] as int, text, c['last_reading']);
-      },
+      onSave: (c, reading) async => _saveReading(c['id'] as int, reading),
       onPrint: (c, reading) => _printReceipt(c, reading),
     )));
     if (mounted) setState(() {});

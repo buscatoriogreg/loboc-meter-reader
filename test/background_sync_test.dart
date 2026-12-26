@@ -246,14 +246,6 @@ void main() {
     expect(s.waiting, 0);
   });
 
-  test('a too-low value while typing does not remove the sent reading', () async {
-    start({key: 100});
-    await PendingSync.sync(client: server({}));
-    final s = await PendingSync.discardUnsent(key);
-    expect(s[key], 100);
-    expect(s.waiting, 0);
-  });
-
   test('readings the office deleted or corrected follow the downloaded list', () async {
     start({key: 100, '2_2026-12-31': 200, '3_2026-12-31': 300});
     final before = DateTime.now().subtract(const Duration(minutes: 1));

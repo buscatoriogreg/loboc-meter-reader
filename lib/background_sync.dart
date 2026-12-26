@@ -146,15 +146,6 @@ class PendingSync {
         return _store(prefs);
       });
 
-  /// Drop an unsent change only (e.g. a value that turned out too low while typing); a reading
-  /// already on the server stays there.
-  static Future<ReadingStore> discardUnsent(String key) => _locked(() async {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.reload();
-        await _write(prefs, prefsKey, _map(prefs, prefsKey)..remove(key));
-        return _store(prefs);
-      });
-
   /// After downloading a barangay's consumers: the office may have deleted or corrected readings
   /// this phone sent. Readings confirmed after [asked] (when the download was requested) are left
   /// alone, since the list may be from before them.
