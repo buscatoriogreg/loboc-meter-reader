@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'billing.dart';
+import 'location.dart';
 import 'theme.dart';
 
 /// One consumer, full screen: who it is, the previous reading, the new reading, and the bill
@@ -17,13 +18,15 @@ class ReadingScreen extends StatefulWidget {
   final dynamic Function(int consumerId) savedReading;
   /// Whether that reading was already sent to the office.
   final bool Function(int consumerId) isSent;
-  /// Save (or with null, remove) the reading.
-  final Future<void> Function(Map<String, dynamic> consumer, int? reading) onSave;
+  /// Save (or with null, remove) the reading, with where the phone was.
+  final Future<void> Function(Map<String, dynamic> consumer, int? reading, Map<String, dynamic>? location) onSave;
   final Future<void> Function(Map<String, dynamic> consumer, int reading) onPrint;
   /// Print the consumer's current bill (they ask for it between readings).
   final Future<void> Function(Map<String, dynamic> consumer) onPrintBill;
   /// Menu → Display → Show current bill (off by default).
   final bool showCurrentBill;
+  /// Follows the phone's position while this screen is open (given in tests).
+  final LocationTracker? tracker;
 
   const ReadingScreen({
     super.key,
@@ -38,17 +41,19 @@ class ReadingScreen extends StatefulWidget {
     required this.onPrint,
     required this.onPrintBill,
     this.showCurrentBill = false,
+    this.tracker,
   });
 
   @override
   State<ReadingScreen> createState() => _ReadingScreenState();
 }
 
-class _ReadingScreenState extends State<ReadingScreen> {
+class _ReadingScreenState extends State<ReadingScreen> with WidgetsBindingObserver {
   late int _index = widget.initialIndex;
   final _ctrl = TextEditingController();
   final _focus = FocusNode();
   bool _busy = false;
+  late final LocationTracker _gps = widget.tracker ?? LocationTracker();
 
   Map<String, dynamic> get _c => widget.consumers[_index];
   int get _id => _c['id'] as int;
@@ -58,11 +63,21 @@ class _ReadingScreenState extends State<ReadingScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _gps.start();
     _load();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from the phone's settings, perhaps with the location switched on (or off).
+    if (state == AppLifecycleState.resumed) _gps.start(ask: false);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _gps.dispose();
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
@@ -117,10 +132,36 @@ class _ReadingScreenState extends State<ReadingScreen> {
     final bill = _bill;
     if (!bill.canSave) return false;
     setState(() => _busy = true);
-    await widget.onSave(_c, bill.reading);
+    await _gps.start(); // switched off since the screen opened? (asks for the permission if needed)
+    final location = await _gps.capture(); // a few seconds at most
+    if (!mounted) return false; // left without saving meanwhile
+    if (location['status'] == 'off' || location['status'] == 'denied') {
+      setState(() => _busy = false);
+      await _askForLocation(off: location['status'] == 'off');
+      return false;
+    }
+    await widget.onSave(_c, bill.reading, location);
     if (!mounted) return false;
     setState(() { _busy = false; _ctrl.text = _saved; });
     return true;
+  }
+
+  /// Readings are only saved with the phone's location on; the typed reading stays on the screen.
+  Future<void> _askForLocation({required bool off}) async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(off ? 'Turn on location' : 'Allow location'),
+        content: Text(off
+            ? 'The reading is not saved yet. Turn on the phone\'s location (GPS), then save again.'
+            : 'The reading is not saved yet. Allow this app to use the phone\'s location, then save again.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(off ? 'Turn on' : 'Allow')),
+        ],
+      ),
+    );
+    if (go == true) await _gps.openSettings();
   }
 
   Future<void> _saveAndNext() async {
@@ -161,7 +202,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
       ),
     );
     if (ok != true) return;
-    await widget.onSave(_c, null);
+    await widget.onSave(_c, null, null);
     if (!mounted) return;
     setState(() => _ctrl.clear());
     _focus.requestFocus();
@@ -221,7 +262,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
               onPressed: bill.canSave && !_busy ? _saveAndNext : null,
               icon: Icon(last ? Icons.check : Icons.arrow_forward),
-              label: Text(last ? 'Save & Close' : 'Save & Next'),
+              label: Text(_busy ? 'Saving…' : last ? 'Save & Close' : 'Save & Next'),
             )),
           ]),
         )),
@@ -313,6 +354,7 @@ class _ReadingScreenState extends State<ReadingScreen> {
       TextField(
         controller: _ctrl,
         focusNode: _focus,
+        readOnly: _busy,
         keyboardType: TextInputType.number,
         inputFormatters: [FilteringTextInputFormatter.digitsOnly],
         textAlign: TextAlign.center,
@@ -333,6 +375,32 @@ class _ReadingScreenState extends State<ReadingScreen> {
       if (bill.error != null) _banner(Icons.error_outline, bill.error!, colors.red, colors.redBg),
       if (bill.warning != null) _banner(Icons.warning_amber_rounded, bill.warning!, colors.amber, colors.amberBg),
       if (bill.note != null) _banner(Icons.info_outline, bill.note!, colors.blue, colors.lightBlue),
+      const SizedBox(height: 10),
+      ListenableBuilder(listenable: _gps, builder: (context, _) => _locationLine()),
+    ]);
+  }
+
+  /// Tells the reader that the location goes with the reading, and what is wrong when it can't.
+  Widget _locationLine() {
+    final accuracy = _gps.accuracy;
+    if (_gps.state == GpsState.off || _gps.state == GpsState.denied) {
+      final off = _gps.state == GpsState.off;
+      return Row(children: [
+        Icon(Icons.location_off, size: 18, color: colors.amber),
+        const SizedBox(width: 6),
+        Expanded(child: Text(
+            off ? 'Location is off. Turn it on to save readings.'
+                : 'Location is not allowed. Allow it to save readings.',
+            style: TextStyle(color: colors.amber, fontSize: 13, fontWeight: FontWeight.w600))),
+        TextButton(onPressed: _gps.openSettings, child: Text(off ? 'Turn on' : 'Allow')),
+      ]);
+    }
+    return Row(children: [
+      Icon(accuracy == null ? Icons.location_searching : Icons.my_location, size: 18, color: accuracy == null ? colors.secondary : colors.green),
+      const SizedBox(width: 6),
+      Expanded(child: Text(
+          accuracy == null ? 'Finding your location…' : 'Location is saved with the reading (±${accuracy.ceil()} m)',
+          style: TextStyle(color: colors.secondary, fontSize: 13))),
     ]);
   }
 

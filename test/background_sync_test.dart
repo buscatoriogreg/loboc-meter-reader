@@ -260,4 +260,67 @@ void main() {
     final s = await PendingSync.reconcile(list, DateTime.now().add(const Duration(seconds: 1)));
     expect(s.uploaded, {'2_2026-12-31': 205, '3_2026-12-31': 300});
   });
+
+  group('locations', () {
+    const here = {'status': 'ok', 'latitude': 9.638, 'longitude': 124.031, 'accuracy': 6.0, 'at': '2026-12-31T01:00:00.000Z', 'mocked': false};
+    const there = {'status': 'ok', 'latitude': 9.7, 'longitude': 124.1, 'accuracy': 6.0, 'at': '2026-12-31T09:00:00.000Z', 'mocked': false};
+
+    Future<Map<String, dynamic>> locations() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      return Map<String, dynamic>.from(json.decode(prefs.getString(PendingSync.locationsKey) ?? '{}'));
+    }
+
+    test('goes up with its reading and is then forgotten', () async {
+      start({});
+      await PendingSync.put('1_2026-12-31', 100, location: here);
+      await PendingSync.put('2_2026-12-31', 200);
+      http.Request? sent;
+      final out = await PendingSync.sync(client: ok(onRequest: (r) => sent = r));
+      expect(out.result, SyncResult.synced);
+      expect(json.decode(sent!.body)['readings'], [
+        {'consumer_id': 1, 'reading_date': '2026-12-31', 'meter_reading': 100, 'location': here},
+        {'consumer_id': 2, 'reading_date': '2026-12-31', 'meter_reading': 200},
+      ]);
+      expect(await stored(), isEmpty);
+      expect(await locations(), isEmpty);
+    });
+
+    test('kept while offline', () async {
+      start({});
+      await PendingSync.put('1_2026-12-31', 100, location: here);
+      await PendingSync.sync(client: MockClient((_) async => throw http.ClientException('no route')));
+      expect(await locations(), {'1_2026-12-31': here});
+    });
+
+    test('same value saved again keeps the first; a correction or a missing one takes the new', () async {
+      start({});
+      await PendingSync.put('1_2026-12-31', 100, location: {'status': 'no_signal'});
+      await PendingSync.put('1_2026-12-31', 100, location: here);
+      expect((await locations())['1_2026-12-31'], here);
+      await PendingSync.put('1_2026-12-31', 100, location: there);
+      expect((await locations())['1_2026-12-31'], here);
+      await PendingSync.put('1_2026-12-31', 101, location: there);
+      expect((await locations())['1_2026-12-31'], there);
+    });
+
+    test('removing the reading removes it', () async {
+      start({});
+      await PendingSync.put('1_2026-12-31', 100, location: here);
+      await PendingSync.remove('1_2026-12-31');
+      expect(await locations(), isEmpty);
+    });
+
+    test('corrected during the upload: the new position waits with the new reading', () async {
+      start({});
+      await PendingSync.put('1_2026-12-31', 100, location: here);
+      await PendingSync.sync(client: ok(during: () async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(PendingSync.prefsKey, json.encode({'1_2026-12-31': 101}));
+        await prefs.setString(PendingSync.locationsKey, json.encode({'1_2026-12-31': there}));
+      }));
+      expect(await stored(), {'1_2026-12-31': 101});
+      expect(await locations(), {'1_2026-12-31': there});
+    });
+  });
 }

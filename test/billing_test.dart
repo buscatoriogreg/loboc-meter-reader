@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meter_reader/billing.dart';
+import 'package:meter_reader/location.dart';
 import 'package:meter_reader/reading_screen.dart';
 
 /// Rates as /reader/rates sends them (live values, 2026-12).
@@ -15,6 +16,14 @@ final rates = [
 
 BillPreview bill(String typed, {dynamic prev = 2000, String type = 'Residential', dynamic balance = 2129, dynamic last = 30, List<dynamic>? r}) =>
     BillPreview.compute(typed: typed, previousReading: prev, consumerType: type, rates: r ?? rates, balance: balance, lastConsumption: last);
+
+/// Location on, no position: saving goes on without waiting.
+class NoGps extends LocationTracker {
+  @override
+  Future<void> start({bool ask = true}) async {}
+  @override
+  Future<Map<String, dynamic>> capture() async => {'status': 'no_signal'};
+}
 
 void main() {
   group('due date (same as the office system: the 20th of the next month)', () {
@@ -134,10 +143,11 @@ void main() {
         consumers: consumers, initialIndex: index, readingDate: '2026-12-20', barangayName: 'Pob. Sawang', rates: rates,
         savedReading: (id) => store[id],
         isSent: sent.contains,
-        onSave: (c, r) async { saved.add('${c['id']}=$r'); if (r == null) { store.remove(c['id']); } else { store[c['id']] = r; } },
+        onSave: (c, r, _) async { saved.add('${c['id']}=$r'); if (r == null) { store.remove(c['id']); } else { store[c['id']] = r; } },
         onPrint: (c, r) async {},
         onPrintBill: (c) async => saved.add('bill ${c['id']}'),
         showCurrentBill: showBill,
+        tracker: NoGps(), // locations: location_test.dart
       ));
     }
 

@@ -72,10 +72,14 @@ class ReadingStore {
 /// upload starts, because an upload that times out may still have arrived) and the value the
 /// server is known to have (`value`, with the time it was confirmed in `at`). Removing such a
 /// reading puts its key in [removalsKey] until the server answers.
+///
+/// Where the phone was when a waiting reading was saved is in [locationsKey] (2.7.0), sent as the
+/// reading's `location` and forgotten once the reading is sent.
 class PendingSync {
   static const String prefsKey = 'pending_readings';
   static const String sentKey = 'sent_readings';
   static const String removalsKey = 'removed_readings';
+  static const String locationsKey = 'reading_locations';
 
   /// Uploaded readings are forgotten after this long (by reading date).
   static const Duration keepSent = Duration(days: 60);
@@ -123,11 +127,24 @@ class PendingSync {
     return _store(prefs);
   }
 
-  /// Save one reading; returns everything as stored afterwards.
-  static Future<ReadingStore> put(String key, dynamic value) => _locked(() async {
+  /// Save one reading, with where the phone was ([LocationTracker.capture]); returns everything
+  /// as stored afterwards.
+  static Future<ReadingStore> put(String key, dynamic value, {Map<String, dynamic>? location}) => _locked(() async {
         final prefs = await SharedPreferences.getInstance();
         await prefs.reload();
-        await _write(prefs, prefsKey, _map(prefs, prefsKey)..[key] = value);
+        final pending = _map(prefs, prefsKey);
+        final locations = _map(prefs, locationsKey);
+        // The same value saved again keeps its first position: that is where the meter was read.
+        final again = '${pending[key]}' == '$value' && (locations[key] as Map?)?['status'] == 'ok';
+        if (!again) {
+          if (location != null) {
+            locations[key] = location;
+          } else {
+            locations.remove(key);
+          }
+          await _write(prefs, locationsKey, locations);
+        }
+        await _write(prefs, prefsKey, pending..[key] = value);
         // Saved again after a removal: the upload replaces the value on the server.
         final removals = _removals(prefs);
         if (removals.remove(key)) await prefs.setStringList(removalsKey, removals.toList());
@@ -143,6 +160,7 @@ class PendingSync {
           await prefs.setStringList(removalsKey, (_removals(prefs)..add(key)).toList());
         }
         await _write(prefs, prefsKey, _map(prefs, prefsKey)..remove(key));
+        await _write(prefs, locationsKey, _map(prefs, locationsKey)..remove(key));
         return _store(prefs);
       });
 
@@ -193,12 +211,16 @@ class PendingSync {
           if (token == null) return const SyncOutcome(SyncResult.unauthorized);
 
           final log = _map(prefs, sentKey);
+          final locations = _map(prefs, locationsKey);
           final sent = <String, String>{}; // key -> value as sent (JSON), to spot later changes
           final readings = <Map<String, dynamic>>[];
           pending.forEach((key, value) {
             final k = _split(key);
             if (k == null) return;
-            readings.add({'consumer_id': k.$1, 'reading_date': k.$2, 'meter_reading': value});
+            readings.add({
+              'consumer_id': k.$1, 'reading_date': k.$2, 'meter_reading': value,
+              if (locations[key] != null) 'location': locations[key],
+            });
             sent[key] = json.encode(value);
             final e = Map<String, dynamic>.from((log[key] as Map?) ?? const {});
             e['sent'] = {...?(e['sent'] as List?), value}.toList();
@@ -256,9 +278,13 @@ class PendingSync {
           final now = _map(prefs, prefsKey);
           final nowSent = _map(prefs, sentKey);
           final nowRemovals = _removals(prefs);
+          final nowLocations = _map(prefs, locationsKey);
           final at = DateTime.now().millisecondsSinceEpoch;
           sent.forEach((key, value) {
-            if (now.containsKey(key) && json.encode(now[key]) == value) now.remove(key);
+            if (now.containsKey(key) && json.encode(now[key]) == value &&
+                json.encode(nowLocations[key]) == json.encode(locations[key])) {
+              now.remove(key);
+            }
             if (!refused.contains(key)) {
               nowSent[key] = {...?(nowSent[key] as Map?), 'value': json.decode(value), 'at': at};
             }
@@ -294,6 +320,7 @@ class PendingSync {
 
           await _write(prefs, sentKey, nowSent);
           await _write(prefs, prefsKey, now);
+          await _write(prefs, locationsKey, nowLocations..removeWhere((key, _) => !now.containsKey(key)));
           await prefs.setStringList(removalsKey, nowRemovals.toList());
           final saved = body['saved'];
           return SyncOutcome(SyncResult.synced, saved: saved is int ? saved : readings.length, removed: gone, kept: kept);

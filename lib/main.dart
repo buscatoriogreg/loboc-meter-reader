@@ -17,8 +17,8 @@ import 'receipt.dart';
 import 'theme.dart';
 
 const String apiBase = 'https://loboc.rgbwater.com/api';
-const String appVersion = '2.6.7';
-const int appBuildNumber = 19;
+const String appVersion = '2.7.0';
+const int appBuildNumber = 20;
 
 /// Sent on every API call so the server can turn away builds below
 /// METER_READER_MIN_BUILD (426, reason update_required).
@@ -671,7 +671,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   /// Save one reading, or with null take it back (the reading screen has checked it).
-  void _saveReading(int consumerId, int? reading) {
+  void _saveReading(int consumerId, int? reading, Map<String, dynamic>? location) {
     final key = '${consumerId}_$_readingDate';
     if (reading != null) {
       _store = ReadingStore(
@@ -679,7 +679,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         uploaded: _store.uploaded,
         removals: {..._store.removals}..remove(key),
       );
-      _applyStore(PendingSync.put(key, reading));
+      _applyStore(PendingSync.put(key, reading, location: location));
     } else {
       _store = ReadingStore(
         pending: {..._store.pending}..remove(key),
@@ -1158,7 +1158,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       rates: _cachedRates,
       savedReading: (id) => _store['${id}_$_readingDate'],
       isSent: (id) => !_store.pending.containsKey('${id}_$_readingDate') && _store.uploaded.containsKey('${id}_$_readingDate'),
-      onSave: (c, reading) async => _saveReading(c['id'] as int, reading),
+      onSave: (c, reading, location) async => _saveReading(c['id'] as int, reading, location),
       onPrint: (c, reading) => _printReceipt(c, reading),
       onPrintBill: _printBill,
       showCurrentBill: showCurrentBill.on.value,
